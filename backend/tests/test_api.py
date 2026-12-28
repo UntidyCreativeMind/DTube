@@ -1312,6 +1312,21 @@ def test_podcast_list_maps_audiobookshelf_paths(admin, monkeypatch):
     assert podcasts[1]["author"] == "A"
 
 
+def test_podcast_list_finds_audiobookshelf_folders_by_name_without_a_mapping(admin, monkeypatch):
+    media = use_media_folders()
+    (media / "podcasts" / "LEXLOS").mkdir(parents=True, exist_ok=True)
+    db.set_settings({"abs_url": "http://abs", "abs_token": "key", "abs_podcast_library": "lib-p",
+                     "abs_path_from": "", "abs_path_to": ""})
+    monkeypatch.setattr(main.audiobookshelf, "list_podcasts", lambda url, token, library_id: [
+        {"title": "LEXLOS", "author": "", "path": "/podcasts/LEXLOS"},
+        {"title": "Missing", "author": "", "path": "/podcasts/Missing"},
+    ])
+    podcasts = {p["title"]: p for p in admin.get("/api/podcasts").json()}
+    assert podcasts["LEXLOS"]["available"]
+    assert Path(podcasts["LEXLOS"]["folder"]) == media / "podcasts" / "LEXLOS"
+    assert not podcasts["Missing"]["available"]
+
+
 def test_podcast_list_without_audiobookshelf_shows_the_podcasts_folder(admin):
     media = use_media_folders()
     (media / "podcasts" / "Local Show").mkdir(parents=True, exist_ok=True)

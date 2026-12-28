@@ -249,7 +249,7 @@ export default function DownloadsPage() {
                       <option value="">New podcast</option>
                       {podcasts?.map((p) => (
                         <option key={p.folder} value={p.folder} disabled={!p.available}>
-                          {p.title}{p.available ? "" : " (DTube can't see this folder)"}
+                          {p.title}{p.available ? "" : ` (DTube can't see ${p.folder})`}
                         </option>
                       ))}
                     </select>

@@ -7,7 +7,7 @@ import subprocess
 import threading
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse
@@ -653,6 +653,11 @@ def list_podcasts():
             raise HTTPException(502, f"Couldn't reach Audiobookshelf: {_describe(exc)}")
         for podcast in podcasts:
             folder = audiobookshelf.to_dtube_path(podcast["path"], settings)
+            if not _usable_folder(folder) and settings["podcast_dir"]:
+                # No working path mapping: look for a folder with the same name in the podcasts folder.
+                same_name = os.path.join(settings["podcast_dir"], PurePosixPath(podcast["path"]).name)
+                if _usable_folder(same_name):
+                    folder = same_name
             found[folder] = {"title": podcast["title"], "author": podcast["author"], "folder": folder}
     elif settings["podcast_dir"] and os.path.isdir(settings["podcast_dir"]):
         for entry in os.scandir(settings["podcast_dir"]):
