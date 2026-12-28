@@ -2,13 +2,14 @@
 
 Self-hosted YouTube downloader for Plex, built on [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
-Paste a playlist or video URL, pick how you want it, and DTube files it into Plex as a TV show, movies or audio. Everything is set up in the web UI, and the compose file needs one line changed.
+Paste a playlist or video URL, pick how you want it, and DTube files it into Plex as a TV show, movies or audio, or into Audiobookshelf as a podcast or audiobook. Everything is set up in the web UI, and the compose file needs one line changed.
 
 ![DTube homepage with library statistics](docs/screenshots/home.png)
 
 ## Features
 
-- **TV, movie or audio:** playlists can be any of the three. Single videos can be a movie or audio.
+- **TV, movie, audio, podcast or audiobook:** playlists can be any of these. Single videos can be anything but TV.
+- **Audiobookshelf:** add episodes to podcasts you already have, and libraries scan after downloads.
 - **Download history:** a video is never downloaded twice unless you ask.
 - **New video checks:** each playlist can check immediately (every 5 minutes), hourly, daily or not at all.
 - **Quality:** max available, 1080p, 720p, 480p or 360p.
@@ -34,6 +35,8 @@ chown -R 1000:1000 /mnt/storage/youtube
 ```
 
 `1000:1000` matches DTube's default file owner. Create the folders first, because Docker creates a missing folder as root and DTube then can't write to it.
+
+For podcasts and audiobooks, add `Podcasts` and `Audiobooks` subfolders too, or use the folders your Audiobookshelf libraries already use.
 
 ### 2. Start DTube
 
@@ -61,6 +64,13 @@ volumes:
   dtube-config:
 ```
 
+If your podcasts or audiobooks are on another drive, uncomment the optional line and point it there. Mounting it under `/media` keeps every folder inside what DTube can browse:
+
+```yaml
+      - /mnt/storage/youtube:/media
+      - /mnt/nas:/media/nas
+```
+
 Then start it:
 
 ```sh
@@ -73,7 +83,7 @@ Open `http://<host>:3434` and create your admin account straight away. Until you
 
 ### 4. Choose your folders
 
-In **Settings → Folders**, pick each folder. Your parent folder appears as `/media`, so these are `/media/temp`, `/media/TVShows`, `/media/Movies` and `/media/Music`. You only need the ones you'll use.
+In **Settings → Folders**, pick each folder. Your parent folder appears as `/media`, so these are `/media/temp`, `/media/TVShows`, `/media/Movies` and `/media/Music`. A second drive mounted at `/media/nas` appears inside it, for the podcasts and audiobooks folders. You only need the ones you'll use.
 
 If DTube can't write to a folder, set **File owner** to a user that can. On an NTFS or similar drive, `chown` has no effect, so use the numbers shown by `ls -ln`. Changing the owner restarts DTube.
 
@@ -103,6 +113,17 @@ If Plex sees your folders under a different path than DTube, for example because
 
 ![Settings page](docs/screenshots/settings.png)
 
+### 7. Connect Audiobookshelf (optional)
+
+Podcast and audiobook modes work without Audiobookshelf. Connecting it lets you pick an existing podcast to add episodes to, and has Audiobookshelf scan after each batch of downloads.
+
+1. In Audiobookshelf, go to **Settings → API Keys** and create a key for an admin user. Only admins can start a library scan.
+2. In DTube's **Settings → Audiobookshelf**, enter the server address, such as `http://192.168.1.10:13378`, and paste the key.
+3. Click **Test connection**, pick your podcast and audiobook libraries, and click **Save settings**.
+4. Set **Podcasts root folder** and **Audiobooks root folder** in **Folders** to the same folders as those libraries.
+
+Audiobookshelf usually runs in its own container and sees folders under different paths. Fill in the path mapping, for example `/media/nas/Podcasts` in DTube and `/podcasts` in Audiobookshelf, so DTube can find your existing podcasts. Podcasts that DTube still can't reach are greyed out in the list.
+
 ## Using DTube
 
 ### Add a playlist or video
@@ -113,14 +134,16 @@ On **Downloads**, paste a URL and click **Look up**. Choose your options, then c
 
 | Option | Choices | Notes |
 |---|---|---|
-| **Mode** | TV show, Movies, Audio only | Single videos can be a movie or audio |
+| **Mode** | TV show, Movies, Audio only, Podcast, Audiobook | Single videos can be anything but TV |
+| **Podcast** | New podcast, or one you have | Podcast mode only. Several playlists and single videos can feed one podcast |
+| **Book title, Author** | Anything | Audiobook mode only. Left empty, they're the playlist title and channel |
 | **Check for new videos** | Off, Immediate, Hourly, Daily | Immediate means every 5 minutes, because YouTube can't notify DTube. Use it sparingly, or YouTube may limit requests |
 | **Episode order** | Playlist order, Reverse playlist order | Use reverse for playlists that list the newest video first. Set this before downloading, because numbers are permanent |
 | **Quality** | Max available, 1080p, 720p, 480p, 360p | 1080p and below prefer H.264 MP4 for direct play. Max saves larger MKV files that some Plex clients transcode |
 | **Audio language** | Original, or one of 12 languages | Falls back to the original if the language isn't offered |
 | **Ad removal** | Off, Conservative, Aggressive | See below |
 | **Subtitles** | Off, Creator-made only, Creator-made or auto-generated | Saved beside the video as `Title.en.srt`. If YouTube refuses, the video is still saved with a note in the queue |
-| **Embed chapters** | On or off | On by default |
+| **Embed chapters** | On or off | On by default. Also used by podcasts and audiobooks |
 
 ### How files are organised
 
@@ -144,9 +167,24 @@ Movies/Video Title/
 Music/My Playlist/
 ├── cover.jpg
 └── 01 - Track Title.m4a
+
+Podcasts/My Podcast/
+├── cover.jpg
+├── 2024-01-31 - Episode Title.m4a
+└── 2024-02-07 - Next Episode.m4a
+
+Audiobooks/Author Name/Book Title/
+├── cover.jpg
+├── desc.txt
+├── 01 - Part One.m4a
+└── 02 - Part Two.m4a
 ```
 
 Audio is tagged with the playlist as the album and the channel as the artist. Single videos go in an album called `Singles`.
+
+Podcast episodes are tagged with their YouTube upload date as the publish date, the video description as show notes, and a permanent episode number. Numbering in an existing podcast carries on after the episodes already in its folder. A podcast's cover comes from its first episode, unless the folder already has one.
+
+Audiobooks are filed as `Author/Book Title`, with each video as a numbered track. A single long video becomes a one-track book, with YouTube's chapters embedded.
 
 ### Ad removal
 
@@ -209,6 +247,8 @@ DTube works without cookies. Uploading a `cookies.txt` in Settings can help with
 | `refers to undefined volume` when deploying | The path in compose is missing its leading `/` |
 | `DTube can't write to...` in Settings | Set **File owner** to a user that owns the folder |
 | Downloads won't start | Check the folders are set, and that free space is above **Keep free** |
+| A podcast is greyed out in Podcast mode | DTube can't reach its folder. Mount the drive under `/media` and set the Audiobookshelf path mapping |
+| Audiobookshelf doesn't show new downloads | Check the API key belongs to an admin, or scan the library in Audiobookshelf |
 | Plex shows unrelated titles or artwork | Make sure the library uses an NFO agent, not the default agent |
 | Seasons show as "Season 01" | Turn on **Use Season Titles**, then refresh the show's metadata |
 | Subtitles missing, with a note in the queue | YouTube limited the request. Re-download from History later |
@@ -226,4 +266,4 @@ PYTHONPATH=backend pytest backend/tests
 
 Every push to `main` runs the tests, builds the image, checks that it starts, and publishes it only if those steps pass.
 
-DTube isn't affiliated with YouTube or Plex. You're responsible for how you use it.
+DTube isn't affiliated with YouTube, Plex or Audiobookshelf. You're responsible for how you use it.

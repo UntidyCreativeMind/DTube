@@ -148,6 +148,8 @@ def download(video_id: str, folder: Path, options: dict, audio_only: bool, on_pr
     ]
     if audio_only:
         args += ["-f", audio_selector(options["audio_lang"]), "-x", "--audio-format", "m4a"]
+        if options["chapters"]:
+            args.append("--embed-chapters")
     else:
         quality = options["quality"]
         # The best streams are usually VP9 or AV1 with Opus, which MKV holds reliably.

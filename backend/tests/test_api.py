@@ -69,10 +69,12 @@ def job_options(index=0):
 
 def use_media_folders():
     media = db.MEDIA_ROOT
-    for name in ("temp", "tv", "movies", "music"):
+    for name in ("temp", "tv", "movies", "music", "podcasts", "audiobooks"):
         (media / name).mkdir(exist_ok=True)
     db.set_settings({"temp_dir": str(media / "temp"), "tv_dir": str(media / "tv"),
-                     "movie_dir": str(media / "movies"), "music_dir": str(media / "music"), "min_free_gb": 0})
+                     "movie_dir": str(media / "movies"), "music_dir": str(media / "music"),
+                     "podcast_dir": str(media / "podcasts"), "audiobook_dir": str(media / "audiobooks"),
+                     "min_free_gb": 0})
     return media
 
 
@@ -370,11 +372,16 @@ def test_subtitle_warning_shows_on_a_finished_job(admin, monkeypatch):
 
 
 def test_audio_only_arguments(tmp_path, captured_args):
-    args = args_for(captured_args, tmp_path, audio_only=True, subtitles="auto", ad_removal="aggressive")
+    args = args_for(captured_args, tmp_path, audio_only=True, subtitles="auto", ad_removal="aggressive",
+                    chapters=False)
     assert args[args.index("--audio-format") + 1] == "m4a"
     assert "-x" in args and "--sponsorblock-remove" in args
     for flag in ("--write-subs", "--embed-chapters", "--merge-output-format"):
         assert flag not in args
+
+
+def test_audio_only_can_embed_chapters(tmp_path, captured_args):
+    assert "--embed-chapters" in args_for(captured_args, tmp_path, audio_only=True, chapters=True)
 
 
 def test_picks_the_closest_subtitle(tmp_path):
@@ -679,7 +686,8 @@ def test_stop_tracking_drops_waiting_videos_only(admin, monkeypatch):
 def download_playlist(admin, monkeypatch, mode):
     probe_as(monkeypatch, PLAYLIST)
     monkeypatch.setattr(ytdlp, "download", fake_download_factory())
-    monkeypatch.setattr(main.library.tags, "write_audio_tags", lambda *args: None)
+    for writer in ("write_audio_tags", "write_podcast_tags", "write_audiobook_tags"):
+        monkeypatch.setattr(main.library.tags, writer, lambda *args: None)
     admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": mode})
     for _ in range(2):
         worker._run(worker._next_job())
@@ -695,7 +703,7 @@ def clear_media():
         path.unlink()
 
 
-@pytest.mark.parametrize("mode", ["tv", "audio", "movie"])
+@pytest.mark.parametrize("mode", ["tv", "audio", "movie", "podcast", "audiobook"])
 def test_keeping_history_means_no_redownload(admin, monkeypatch, mode):
     clear_media()
     use_media_folders()
@@ -706,7 +714,7 @@ def test_keeping_history_means_no_redownload(admin, monkeypatch, mode):
     assert admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": mode}).json()["added"] == 0
 
 
-@pytest.mark.parametrize("mode", ["tv", "audio", "movie"])
+@pytest.mark.parametrize("mode", ["tv", "audio", "movie", "podcast", "audiobook"])
 def test_forgetting_clears_the_database_but_keeps_files(admin, monkeypatch, mode):
     clear_media()
     use_media_folders()
@@ -841,7 +849,8 @@ def test_stats_count_the_library(admin, tmp_path):
             )
 
     body = admin.get("/api/stats").json()
-    assert body["playlists"] == {"total": 2, "tv": 1, "movie": 1, "audio": 0, "auto_checked": 1}
+    assert body["playlists"] == {"total": 2, "tv": 1, "movie": 1, "audio": 0, "podcast": 0, "audiobook": 0,
+                                 "auto_checked": 1}
     videos = body["videos"]
     assert (videos["total"], videos["tv"], videos["movie"], videos["audio"]) == (3, 1, 1, 1)
     assert videos["ads_removed"] == 1 and videos["channels"] == 2
@@ -1077,3 +1086,242 @@ def test_due_sources_follow_each_frequency():
                 (index, f"PL{index}", frequency, checked),
             )
     assert worker.due_sources(now) == [3, 5, 7, 8]
+
+
+# Podcasts and audiobooks
+
+def record_tags(monkeypatch, writer):
+    written = []
+    monkeypatch.setattr(main.library.tags, writer, lambda *args: written.append(args))
+    return written
+
+
+def run_all_jobs():
+    while (job := worker._next_job()) is not None:
+        worker._run(job)
+
+
+def test_a_playlist_becomes_a_new_podcast(admin, monkeypatch):
+    clear_media()
+    media = use_media_folders()
+    probe_as(monkeypatch, PLAYLIST)
+    calls = []
+    monkeypatch.setattr(ytdlp, "download", fake_download_factory(calls))
+    written = record_tags(monkeypatch, "write_podcast_tags")
+    assert admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast"}).json()["added"] == 2
+    run_all_jobs()
+
+    podcast = media / "podcasts" / "My Playlist"
+    assert (podcast / "2024-01-31 - A.m4a").exists()
+    assert (podcast / "2024-01-31 - B.m4a").exists()
+    assert (podcast / "cover.jpg").exists()
+    assert all(call[2] is True and call[1]["chapters"] is True for call in calls)
+    assert [args[2:5] for args in written] == [("My Playlist", "C", 1), ("My Playlist", "C", 2)]
+    source = admin.get("/api/sources").json()[0]
+    assert (source["mode"], source["target"]) == ("podcast", "My Playlist")
+    history = admin.get("/api/history").json()["items"]
+    assert {item["episode"] for item in history} == {1, 2}
+    assert {item["show"] for item in history} == {"My Playlist"}
+
+
+def test_music_albums_leave_chapters_out(admin, monkeypatch):
+    use_media_folders()
+    probe_as(monkeypatch, PLAYLIST)
+    calls = []
+    monkeypatch.setattr(ytdlp, "download", fake_download_factory(calls))
+    record_tags(monkeypatch, "write_audio_tags")
+    admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "audio"})
+    run_all_jobs()
+    assert all(call[1]["chapters"] is False for call in calls)
+
+
+def test_a_podcast_can_be_named_and_given_an_author(admin, monkeypatch):
+    clear_media()
+    media = use_media_folders()
+    probe_as(monkeypatch, PLAYLIST)
+    monkeypatch.setattr(ytdlp, "download", fake_download_factory())
+    written = record_tags(monkeypatch, "write_podcast_tags")
+    admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast", "title": "Deep: Talk", "author": "Host"})
+    run_all_jobs()
+    assert (media / "podcasts" / "Deep Talk" / "2024-01-31 - A.m4a").exists()
+    assert written[0][2:4] == ("Deep: Talk", "Host")
+
+
+def test_an_existing_podcast_keeps_numbering_after_its_episodes(admin, monkeypatch):
+    clear_media()
+    media = use_media_folders()
+    existing = media / "podcasts" / "Old Show"
+    existing.mkdir(parents=True, exist_ok=True)
+    (existing / "first.mp3").write_bytes(b"x")
+    (existing / "second.m4a").write_bytes(b"x")
+    (existing / "cover.png").write_bytes(b"png")
+    probe_as(monkeypatch, PLAYLIST)
+    monkeypatch.setattr(ytdlp, "download", fake_download_factory())
+    written = record_tags(monkeypatch, "write_podcast_tags")
+    admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast", "podcast_folder": str(existing)})
+    run_all_jobs()
+
+    assert [args[4] for args in written] == [3, 4]
+    assert not (existing / "cover.jpg").exists()
+
+    # A second playlist and a single video carry on the same numbering.
+    probe_as(monkeypatch, {**PLAYLIST, "playlist_id": "PL2", "entries": [{"video_id": "c", "title": "C"}]})
+    admin.post("/api/sources", json={"url": "https://www.youtube.com/playlist?list=PL2", "mode": "podcast",
+                                     "podcast_folder": str(existing)})
+    probe_as(monkeypatch, {**VIDEO, "video_id": "d"})
+    admin.post("/api/sources", json={"url": "https://youtu.be/d", "mode": "podcast", "podcast_folder": str(existing)})
+    run_all_jobs()
+    assert [args[4] for args in written] == [3, 4, 5, 6]
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM shows").fetchone()[0] == 1
+
+
+def test_a_playlist_can_only_feed_one_podcast(admin, monkeypatch):
+    media = use_media_folders()
+    probe_as(monkeypatch, PLAYLIST)
+    admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast"})
+    other = media / "podcasts" / "Other"
+    other.mkdir(exist_ok=True)
+    response = admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast", "podcast_folder": str(other)})
+    assert response.status_code == 409
+    assert "My Playlist" in response.json()["detail"]
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM shows").fetchone()[0] == 1
+
+
+def test_podcast_folders_must_be_visible_to_dtube(admin, monkeypatch, tmp_path):
+    use_media_folders()
+    probe_as(monkeypatch, PLAYLIST)
+    outside = admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast", "podcast_folder": str(tmp_path)})
+    assert outside.status_code == 400
+    missing = admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast",
+                                               "podcast_folder": str(db.MEDIA_ROOT / "nope")})
+    assert missing.status_code == 400
+
+
+def test_new_podcasts_and_audiobooks_need_their_folder(admin, monkeypatch):
+    probe_as(monkeypatch, PLAYLIST)
+    for mode in ("podcast", "audiobook"):
+        response = admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": mode})
+        assert response.status_code == 400 and "Settings" in response.json()["detail"]
+
+
+def test_forgetting_a_shared_podcast_playlist_leaves_the_rest(admin, monkeypatch):
+    clear_media()
+    media = use_media_folders()
+    folder = media / "podcasts" / "Shared"
+    folder.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ytdlp, "download", fake_download_factory())
+    record_tags(monkeypatch, "write_podcast_tags")
+    probe_as(monkeypatch, PLAYLIST)
+    admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast", "podcast_folder": str(folder)})
+    probe_as(monkeypatch, {**VIDEO, "video_id": "d"})
+    admin.post("/api/sources", json={"url": "https://youtu.be/d", "mode": "podcast", "podcast_folder": str(folder)})
+    run_all_jobs()
+    source_id = admin.get("/api/sources").json()[0]["id"]
+
+    assert admin.delete(f"/api/sources/{source_id}", params={"forget": True}).json()["forgotten"] == 2
+    assert [item["video_id"] for item in admin.get("/api/history").json()["items"]] == ["d"]
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM shows").fetchone()[0] == 1
+
+
+def test_episodes_with_the_same_date_and_title_both_keep_their_files(admin, monkeypatch):
+    clear_media()
+    media = use_media_folders()
+    probe_as(monkeypatch, {**PLAYLIST, "entries": [{"video_id": "a", "title": "A"}, {"video_id": "b", "title": "B"}]})
+    fake = fake_download_factory()
+
+    def same_title(video_id, *args):
+        result = fake(video_id, *args)
+        result["info"]["title"] = "Same"
+        return result
+
+    monkeypatch.setattr(ytdlp, "download", same_title)
+    record_tags(monkeypatch, "write_podcast_tags")
+    admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast"})
+    run_all_jobs()
+    podcast = media / "podcasts" / "My Playlist"
+    assert (podcast / "2024-01-31 - Same.m4a").exists()
+    assert (podcast / "2024-01-31 - Same [b].m4a").exists()
+
+
+def test_a_playlist_becomes_an_audiobook(admin, monkeypatch):
+    clear_media()
+    media = use_media_folders()
+    probe_as(monkeypatch, {**PLAYLIST, "description": "A great book"})
+    monkeypatch.setattr(ytdlp, "download", fake_download_factory())
+    written = record_tags(monkeypatch, "write_audiobook_tags")
+    admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "audiobook", "title": "The Book",
+                                     "author": "Jane Writer"})
+    run_all_jobs()
+
+    book = media / "audiobooks" / "Jane Writer" / "The Book"
+    assert (book / "01 - A.m4a").exists()
+    assert (book / "02 - B.m4a").exists()
+    assert (book / "cover.jpg").exists()
+    assert (book / "desc.txt").read_text(encoding="utf-8") == "A great book"
+    assert [args[2:5] for args in written] == [("The Book", "Jane Writer", 1), ("The Book", "Jane Writer", 2)]
+
+
+def test_a_single_video_audiobook_uses_the_channel_as_author(admin, monkeypatch):
+    clear_media()
+    media = use_media_folders()
+    probe_as(monkeypatch, VIDEO)
+    monkeypatch.setattr(ytdlp, "download", fake_download_factory())
+    record_tags(monkeypatch, "write_audiobook_tags")
+    assert admin.post("/api/sources", json={"url": "https://youtu.be/v", "mode": "audiobook"}).json()["added"] == 1
+    run_all_jobs()
+    assert (media / "audiobooks" / "C" / "Solo" / "01 - V.m4a").exists()
+
+
+def test_audiobookshelf_is_scanned_after_downloads(admin, monkeypatch):
+    clear_media()
+    use_media_folders()
+    db.set_settings({"abs_url": "http://abs", "abs_token": "key", "abs_podcast_library": "lib-p"})
+    scans = []
+    monkeypatch.setattr(worker.audiobookshelf, "scan", lambda settings, library_id: scans.append(library_id))
+    probe_as(monkeypatch, PLAYLIST)
+    monkeypatch.setattr(ytdlp, "download", fake_download_factory())
+    record_tags(monkeypatch, "write_podcast_tags")
+    admin.post("/api/sources", json={"url": PLAYLIST_URL, "mode": "podcast"})
+    run_all_jobs()
+    worker._flush_abs(db.get_settings())
+    assert scans == ["lib-p"]
+
+
+def test_audiobookshelf_key_is_never_sent_back(admin):
+    admin.put("/api/settings", json={"abs_url": "http://abs", "abs_token": "secret"})
+    settings = admin.get("/api/settings").json()
+    assert "abs_token" not in settings and settings["abs_token_set"] is True
+    admin.put("/api/settings", json={"abs_token": ""})
+    assert db.get_settings()["abs_token"] == "secret"
+
+
+def test_podcast_list_maps_audiobookshelf_paths(admin, monkeypatch):
+    media = use_media_folders()
+    (media / "podcasts" / "Mapped").mkdir(parents=True, exist_ok=True)
+    db.set_settings({"abs_url": "http://abs", "abs_token": "key", "abs_podcast_library": "lib-p",
+                     "abs_path_from": str(media / "podcasts").replace("\\", "/"), "abs_path_to": "/podcasts"})
+    monkeypatch.setattr(main.audiobookshelf, "list_podcasts", lambda url, token, library_id: [
+        {"title": "Mapped", "author": "A", "path": "/podcasts/Mapped"},
+        {"title": "Elsewhere", "author": "", "path": "/other/Elsewhere"},
+    ])
+    podcasts = admin.get("/api/podcasts").json()
+    assert [(p["title"], p["available"]) for p in podcasts] == [("Elsewhere", False), ("Mapped", True)]
+    assert podcasts[1]["author"] == "A"
+
+
+def test_podcast_list_without_audiobookshelf_shows_the_podcasts_folder(admin):
+    media = use_media_folders()
+    (media / "podcasts" / "Local Show").mkdir(parents=True, exist_ok=True)
+    titles = [p["title"] for p in admin.get("/api/podcasts").json()]
+    assert "Local Show" in titles
+
+
+def test_audiobookshelf_path_mapping():
+    from dtube import audiobookshelf
+    settings = {"abs_path_from": "/media/nas/Podcasts", "abs_path_to": "/podcasts/"}
+    assert audiobookshelf.to_dtube_path("/podcasts/Show", settings) == "/media/nas/Podcasts/Show"
+    assert audiobookshelf.to_dtube_path("/podcastsX/Show", settings) == "/podcastsX/Show"
+    assert audiobookshelf.to_dtube_path("/podcasts", settings) == "/media/nas/Podcasts"

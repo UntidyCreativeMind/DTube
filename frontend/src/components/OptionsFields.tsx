@@ -4,9 +4,11 @@ type Props = {
   value: DownloadOptions;
   onChange: (changes: Partial<DownloadOptions>) => void;
   audioOnly?: boolean;
+  // Audio only hides chapters, except for podcasts and audiobooks.
+  showChapters?: boolean;
 };
 
-export default function OptionsFields({ value, onChange, audioOnly = false }: Props) {
+export default function OptionsFields({ value, onChange, audioOnly = false, showChapters = !audioOnly }: Props) {
   return (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -48,7 +50,7 @@ export default function OptionsFields({ value, onChange, audioOnly = false }: Pr
           </label>
         )}
       </div>
-      {!audioOnly && (
+      {showChapters && (
         <label className="flex items-center gap-2 text-sm text-muted">
           <input type="checkbox" checked={value.chapters} onChange={(e) => onChange({ chapters: e.target.checked })} />
           Embed chapters

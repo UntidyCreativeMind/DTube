@@ -10,6 +10,13 @@ from .db import connect, transaction
 
 AUDIO_FOLDER_PREFIX = "audio/"
 VARIOUS_ARTISTS = "Various Artists"
+UNKNOWN_AUTHOR = "Unknown Author"
+AUDIO_MODES = ("audio", "podcast", "audiobook")
+AUDIO_EXTS = (".m4a", ".mp3", ".opus", ".ogg", ".aac", ".m4b", ".flac")
+# Podcasts and audiobooks store their folder as a full path, because a podcast can live in
+# any folder Audiobookshelf has, not only the one in Settings.
+PODCAST_KEY = "podcast:"
+AUDIOBOOK_KEY = "audiobook:"
 
 
 def get_or_create_show(conn, playlist_id: str, title: str, description: str = "", artist: str = "",
@@ -33,6 +40,51 @@ def get_or_create_album(conn, playlist_id: str, title: str, artist: str = ""):
         conn, f"audio:{playlist_id}", title, artist=artist or VARIOUS_ARTISTS,
         folder_prefix=AUDIO_FOLDER_PREFIX,
     )
+
+
+def _audio_files(folder: Path) -> int:
+    try:
+        return sum(1 for p in folder.iterdir() if p.suffix.lower() in AUDIO_EXTS)
+    except OSError:
+        return 0
+
+
+def get_or_create_podcast(conn, folder: Path, title: str, author: str = ""):
+    """A podcast is keyed by its folder, so several playlists and single videos can feed one.
+
+    Numbering carries on after any episodes already in the folder.
+    """
+    key = PODCAST_KEY + str(folder)
+    row = conn.execute("SELECT * FROM shows WHERE playlist_id = ?", (key,)).fetchone()
+    if row:
+        return row
+    conn.execute(
+        "INSERT INTO shows (playlist_id, title, folder, artist) VALUES (?, ?, ?, ?)",
+        (key, title, str(folder), author),
+    )
+    show = conn.execute("SELECT * FROM shows WHERE playlist_id = ?", (key,)).fetchone()
+    conn.execute(
+        "INSERT INTO seasons (show_id, channel_id, channel_title, number, next_episode) VALUES (?, 'podcast', ?, 1, ?)",
+        (show["id"], title, _audio_files(folder) + 1),
+    )
+    return show
+
+
+def get_or_create_audiobook(conn, root: Path, source_id: str, title: str, author: str, description: str = ""):
+    """A book goes in Author/Title, which is the layout Audiobookshelf expects."""
+    key = AUDIOBOOK_KEY + source_id
+    row = conn.execute("SELECT * FROM shows WHERE playlist_id = ?", (key,)).fetchone()
+    if row:
+        return row
+    author = author or UNKNOWN_AUTHOR
+    folder = root / naming.show_folder(author) / naming.show_folder(title)
+    if conn.execute("SELECT 1 FROM shows WHERE folder = ?", (str(folder),)).fetchone():
+        folder = folder.with_name(f"{folder.name} [{source_id.split(':')[-1]}]")
+    conn.execute(
+        "INSERT INTO shows (playlist_id, title, folder, description, artist) VALUES (?, ?, ?, ?, ?)",
+        (key, title, str(folder), description, author),
+    )
+    return conn.execute("SELECT * FROM shows WHERE playlist_id = ?", (key,)).fetchone()
 
 
 def get_or_create_season(conn, show_id: int, channel_id: str, channel_title: str):
@@ -72,6 +124,20 @@ def _like_prefix(folder: Path) -> str:
     return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+def _podcast_episode_path(conn, show, video, ext: str) -> Path:
+    """Two episodes with the same date and title get the video ID added to tell them apart."""
+    folder = Path(show["folder"])
+    base = naming.podcast_episode_base(video["upload_date"], video["title"])
+    stems = {Path(row["path"]).stem for row in conn.execute(
+        "SELECT path FROM placements WHERE show_id = ?", (show["id"],)
+    )}
+    if folder.is_dir():
+        stems |= {p.stem for p in folder.iterdir() if p.suffix.lower() in AUDIO_EXTS}
+    if base in stems:
+        base = f"{base} [{video['video_id']}]"
+    return folder / (base + ext)
+
+
 def _next_number(conn, season) -> tuple:
     conn.execute("UPDATE seasons SET next_episode = next_episode + 1 WHERE id = ?", (season["id"],))
     return season["number"], season["next_episode"]
@@ -107,6 +173,16 @@ def allocate(video, mode: str, show_id: int, ext: str, settings: dict, options: 
             row = get_or_create_season(conn, show_id, "album", show["title"])
             season, episode = _next_number(conn, row)
             path = album_folder(show, settings) / f"{naming.track_base(episode, video['title'])}{ext}"
+        elif mode == "podcast":
+            show = conn.execute("SELECT * FROM shows WHERE id = ?", (show_id,)).fetchone()
+            row = get_or_create_season(conn, show_id, "podcast", show["title"])
+            _, episode = _next_number(conn, row)
+            path = _podcast_episode_path(conn, show, video, ext)
+        elif mode == "audiobook":
+            show = conn.execute("SELECT * FROM shows WHERE id = ?", (show_id,)).fetchone()
+            row = get_or_create_season(conn, show_id, "book", show["title"])
+            _, episode = _next_number(conn, row)
+            path = Path(show["folder"]) / f"{naming.track_base(episode, video['title'])}{ext}"
         else:
             folder = _unique_movie_folder(conn, Path(settings["movie_dir"]), video["title"], video["video_id"])
             path = folder / (naming.clean(video["title"]) + ext)
@@ -147,6 +223,8 @@ def forget_source(conn, source) -> int:
         "DELETE FROM unavailable WHERE video_id IN (SELECT video_id FROM jobs WHERE source_id = ?)",
         (source_id,),
     )
+    if source["mode"] == "podcast":
+        return _forget_podcast_source(conn, source_id, show_id)
     forgotten = conn.execute(
         "DELETE FROM placements WHERE source_id = ? OR (show_id != 0 AND show_id = ?)", (source_id, show_id)
     ).rowcount
@@ -154,6 +232,27 @@ def forget_source(conn, source) -> int:
     conn.execute("DELETE FROM removed WHERE source_id = ? OR (show_id != 0 AND show_id = ?)", (source_id, show_id))
     conn.execute("DELETE FROM seasons WHERE show_id = ?", (show_id,))
     conn.execute("DELETE FROM shows WHERE id = ?", (show_id,))
+    return forgotten
+
+
+def _forget_podcast_source(conn, source_id: int, show_id: int) -> int:
+    """A podcast can be shared with other playlists and single videos, so only this playlist's entries go.
+
+    The podcast itself is forgotten once nothing else uses it, and its numbering then
+    restarts after the episodes still in its folder.
+    """
+    forgotten = conn.execute("DELETE FROM placements WHERE source_id = ?", (source_id,)).rowcount
+    conn.execute("DELETE FROM jobs WHERE source_id = ?", (source_id,))
+    conn.execute("DELETE FROM removed WHERE source_id = ?", (source_id,))
+    in_use = conn.execute(
+        "SELECT 1 FROM placements WHERE show_id = ? UNION SELECT 1 FROM jobs WHERE show_id = ? "
+        "UNION SELECT 1 FROM sources WHERE show_id = ? AND id != ?",
+        (show_id, show_id, show_id, source_id),
+    ).fetchone()
+    if not in_use:
+        conn.execute("DELETE FROM removed WHERE show_id = ?", (show_id,))
+        conn.execute("DELETE FROM seasons WHERE show_id = ?", (show_id,))
+        conn.execute("DELETE FROM shows WHERE id = ?", (show_id,))
     return forgotten
 
 
@@ -169,7 +268,7 @@ def find_existing_file(video_id: str, skip_show_id: int, audio: bool, options: d
             (video_id, skip_show_id),
         ).fetchall()
     for row in rows:
-        same_kind = (row["mode"] == "audio") == audio
+        same_kind = (row["mode"] in AUDIO_MODES) == audio
         if same_kind and opts.parse(row["options"]) == options and os.path.isfile(row["path"]):
             return Path(row["path"])
     return None
@@ -219,12 +318,19 @@ def install_video(src: Path, placement: dict, how: str = "move"):
         Path(old).unlink(missing_ok=True)
 
 
+def _has_image(folder: Path) -> bool:
+    return folder.is_dir() and any(p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") for p in folder.iterdir())
+
+
 def install_thumbnail(src, placement: dict, how: str = "move"):
     if not src or not Path(src).exists():
         return
     path = Path(placement["path"])
-    if placement["mode"] != "audio":
+    if placement["mode"] not in AUDIO_MODES:
         _install(Path(src), sidecar(path, ".jpg"), how)
+    elif placement["mode"] != "audio" and _has_image(path.parent):
+        # A podcast linked from Audiobookshelf may already have its own cover.
+        return
     elif not (path.parent / "cover.jpg").exists():
         # Copied, because the same image is embedded in the track afterwards.
         _install(Path(src), path.parent / "cover.jpg", "copy")
@@ -250,6 +356,15 @@ def write_metadata(video, placement: dict, settings: dict, thumbnail=None):
         ).fetchall()
     if placement["mode"] == "audio":
         tags.write_audio_tags(path, video, show["title"], show["artist"], placement["episode"], thumbnail)
+        return
+    if placement["mode"] == "podcast":
+        tags.write_podcast_tags(path, video, show["title"], show["artist"], placement["episode"], thumbnail)
+        return
+    if placement["mode"] == "audiobook":
+        tags.write_audiobook_tags(path, video, show["title"], show["artist"], placement["episode"], thumbnail)
+        description = path.parent / "desc.txt"
+        if show["description"] and not description.exists():
+            description.write_text(show["description"], encoding="utf-8")
         return
     nfo.write_episode(sidecar(path, ".nfo"), video, placement["season"], placement["episode"])
     folder = Path(settings["tv_dir"]) / show["folder"]

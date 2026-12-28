@@ -1,12 +1,12 @@
-import { AlertTriangle, Clapperboard, Loader2, Music, RotateCcw, Tv, X } from "lucide-react";
+import { AlertTriangle, BookAudio, Clapperboard, Loader2, Music, Podcast as PodcastIcon, RotateCcw, Tv, X } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import {
-  api, CHECK_FREQUENCIES, CheckFrequency, DEFAULT_OPTIONS, DownloadOptions, EPISODE_ORDER_HINT, EPISODE_ORDERS,
-  EpisodeOrder, Job, Mode, Preview, Queue, Settings,
+  api, AUDIO_MODES, CHECK_FREQUENCIES, CheckFrequency, DEFAULT_OPTIONS, DownloadOptions, EPISODE_ORDER_HINT, EPISODE_ORDERS,
+  EpisodeOrder, Job, Mode, Podcast, Preview, Queue, Settings,
 } from "../api";
 import OptionsFields from "../components/OptionsFields";
 
-const MODE_ICONS = { tv: Tv, movie: Clapperboard, audio: Music };
+const MODE_ICONS = { tv: Tv, movie: Clapperboard, audio: Music, podcast: PodcastIcon, audiobook: BookAudio };
 
 function useQueue() {
   const [queue, setQueue] = useState<Queue>({ paused: "", jobs: [] });
@@ -107,6 +107,11 @@ export default function DownloadsPage() {
   const [episodeOrder, setEpisodeOrder] = useState<EpisodeOrder>("playlist");
   const [defaults, setDefaults] = useState<DownloadOptions>(DEFAULT_OPTIONS);
   const [options, setOptions] = useState<DownloadOptions>(DEFAULT_OPTIONS);
+  const [podcasts, setPodcasts] = useState<Podcast[] | null>(null);
+  const [podcastError, setPodcastError] = useState("");
+  const [podcastFolder, setPodcastFolder] = useState("");
+  const [name, setName] = useState("");
+  const [author, setAuthor] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -131,12 +136,23 @@ export default function DownloadsPage() {
     setBusy(false);
   };
 
+  useEffect(() => {
+    if (mode !== "podcast" || podcasts) return;
+    api<Podcast[]>("/podcasts")
+      .then((found) => { setPodcasts(found); setPodcastError(""); })
+      .catch((err) => { setPodcasts([]); setPodcastError((err as Error).message); });
+  }, [mode, podcasts]);
+
   const add = async () => {
     setBusy(true);
     setError("");
+    const picked = podcasts?.find((p) => p.folder === podcastFolder);
+    const naming = effectiveMode === "podcast"
+      ? picked ? { podcast_folder: picked.folder, title: picked.title, author: picked.author } : { title: name }
+      : effectiveMode === "audiobook" ? { title: name, author } : {};
     try {
       const result = await api("/sources", "POST", {
-        url, mode: effectiveMode, check_frequency: checkFrequency, episode_order: episodeOrder, options,
+        url, mode: effectiveMode, check_frequency: checkFrequency, episode_order: episodeOrder, options, ...naming,
       });
       setMessage(result.added ? `Queued ${result.added} ${result.added === 1 ? "video" : "videos"}.` : "Nothing new to download.");
       setUrl("");
@@ -144,6 +160,11 @@ export default function DownloadsPage() {
       setCheckFrequency("off");
       setEpisodeOrder("playlist");
       setOptions(defaults);
+      setName("");
+      setAuthor("");
+      // The list is fetched again next time, so a podcast made just now appears in it.
+      setPodcasts(null);
+      setPodcastFolder("");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -153,8 +174,10 @@ export default function DownloadsPage() {
   const isPlaylist = preview?.type === "playlist";
   const effectiveMode: Mode = !isPlaylist && mode === "tv" ? "movie" : mode;
   const modeChoices = ([
-    ["tv", "TV show"], ["movie", "Movies"], ["audio", "Audio only"],
+    ["tv", "TV show"], ["movie", "Movies"], ["audio", "Audio only"], ["podcast", "Podcast"], ["audiobook", "Audiobook"],
   ] as const).filter(([id]) => isPlaylist || id !== "tv");
+  // Left empty, the server uses these names.
+  const defaultPodcastName = isPlaylist ? preview?.title : preview?.channel || preview?.title;
 
   const hasFinished = queue.jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
 
@@ -208,7 +231,7 @@ export default function DownloadsPage() {
                   </label>
                   {effectiveMode !== "movie" && (
                     <label className="block space-y-1 text-sm">
-                      <span className="text-muted">{effectiveMode === "tv" ? "Episode order" : "Track order"}</span>
+                      <span className="text-muted">{effectiveMode === "tv" || effectiveMode === "podcast" ? "Episode order" : "Track order"}</span>
                       <select className="field" value={episodeOrder}
                         onChange={(e) => setEpisodeOrder(e.target.value as EpisodeOrder)}>
                         {EPISODE_ORDERS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
@@ -218,8 +241,52 @@ export default function DownloadsPage() {
                   )}
                 </div>
               )}
+              {effectiveMode === "podcast" && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1 text-sm">
+                    <span className="text-muted">Podcast</span>
+                    <select className="field" value={podcastFolder} onChange={(e) => setPodcastFolder(e.target.value)}>
+                      <option value="">New podcast</option>
+                      {podcasts?.map((p) => (
+                        <option key={p.folder} value={p.folder} disabled={!p.available}>
+                          {p.title}{p.available ? "" : " (DTube can't see this folder)"}
+                        </option>
+                      ))}
+                    </select>
+                    {!podcasts && <span className="block text-xs text-muted">Loading podcasts…</span>}
+                    {podcastError && <span className="block text-xs text-accent-strong">{podcastError}</span>}
+                    {podcasts?.some((p) => !p.available) && (
+                      <span className="block text-xs text-muted">
+                        Greyed out podcasts are in folders DTube can't reach. Mount them under /media and set the path mapping in Settings.
+                      </span>
+                    )}
+                  </label>
+                  {!podcastFolder && (
+                    <label className="block space-y-1 text-sm">
+                      <span className="text-muted">Podcast name</span>
+                      <input className="field" value={name} placeholder={defaultPodcastName} maxLength={200}
+                        onChange={(e) => setName(e.target.value)} />
+                    </label>
+                  )}
+                </div>
+              )}
+              {effectiveMode === "audiobook" && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1 text-sm">
+                    <span className="text-muted">Book title</span>
+                    <input className="field" value={name} placeholder={preview.title} maxLength={200}
+                      onChange={(e) => setName(e.target.value)} />
+                  </label>
+                  <label className="block space-y-1 text-sm">
+                    <span className="text-muted">Author</span>
+                    <input className="field" value={author} placeholder={preview.channel || "Unknown Author"} maxLength={200}
+                      onChange={(e) => setAuthor(e.target.value)} />
+                  </label>
+                </div>
+              )}
               <OptionsFields value={options} onChange={(changes) => setOptions({ ...options, ...changes })}
-                audioOnly={effectiveMode === "audio"} />
+                audioOnly={AUDIO_MODES.includes(effectiveMode)}
+                showChapters={effectiveMode !== "audio"} />
               <button className="btn btn-primary" onClick={add} disabled={busy}>Download</button>
             </div>
           </div>

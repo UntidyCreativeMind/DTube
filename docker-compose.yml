@@ -8,6 +8,8 @@ services:
     volumes:
       - dtube-config:/config
       - /your/media/folder:/media # the only line you edit
+      # Optional: another drive, such as where Audiobookshelf keeps podcasts and audiobooks.
+      # - /your/other/folder:/media/nas
 
 volumes:
   dtube-config:

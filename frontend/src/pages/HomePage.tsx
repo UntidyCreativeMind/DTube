@@ -1,10 +1,10 @@
-import { AlertTriangle, Clapperboard, Music, Tv } from "lucide-react";
+import { AlertTriangle, BookAudio, Clapperboard, Music, Podcast, Tv } from "lucide-react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { api, Mode, Stats } from "../api";
 
 const ACTIVITY_DAYS = 30;
 const REFRESH_MS = 30000;
-const MODE_ICONS = { tv: Tv, movie: Clapperboard, audio: Music };
+const MODE_ICONS = { tv: Tv, movie: Clapperboard, audio: Music, podcast: Podcast, audiobook: BookAudio };
 
 function formatBytes(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -245,9 +245,17 @@ export default function HomePage({ onNavigate }: { onNavigate: (tab: string) => 
       <Attention stats={stats} onNavigate={onNavigate} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile label="Videos" value={videos.total.toLocaleString()}
-          detail={`${videos.tv.toLocaleString()} episodes · ${videos.movie.toLocaleString()} movies · ${videos.audio.toLocaleString()} audio`} />
+          detail={[
+            `${videos.tv.toLocaleString()} episodes`, `${videos.movie.toLocaleString()} movies`, `${videos.audio.toLocaleString()} audio`,
+            videos.podcast > 0 && `${videos.podcast.toLocaleString()} podcast`,
+            videos.audiobook > 0 && `${videos.audiobook.toLocaleString()} audiobook`,
+          ].filter(Boolean).join(" · ")} />
         <Tile label="Total size" value={formatBytes(storage.total_bytes)}
-          detail={`TV ${formatBytes(storage.tv_bytes)} · Movies ${formatBytes(storage.movie_bytes)} · Audio ${formatBytes(storage.audio_bytes)}`} />
+          detail={[
+            `TV ${formatBytes(storage.tv_bytes)}`, `Movies ${formatBytes(storage.movie_bytes)}`, `Audio ${formatBytes(storage.audio_bytes)}`,
+            storage.podcast_bytes > 0 && `Podcasts ${formatBytes(storage.podcast_bytes)}`,
+            storage.audiobook_bytes > 0 && `Audiobooks ${formatBytes(storage.audiobook_bytes)}`,
+          ].filter(Boolean).join(" · ")} />
         <Tile label="Playlists" value={playlists.total.toLocaleString()} detail={`${playlists.auto_checked.toLocaleString()} checked automatically`} />
         <Tile label="Total runtime" value={formatRuntime(runtime.seconds)} detail={runtimeDetail} />
         <Tile label="Channels" value={videos.channels.toLocaleString()} detail={`${plural(videos.unique, "unique video")}`} />

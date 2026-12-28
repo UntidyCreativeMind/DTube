@@ -1,6 +1,6 @@
 import { Download, ScanSearch, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { AD_LEVELS, api, DEFAULT_OPTIONS, DownloadOptions, HistoryItem, QUALITIES } from "../api";
+import { AD_LEVELS, api, AUDIO_MODES, DEFAULT_OPTIONS, DownloadOptions, HistoryItem, QUALITIES } from "../api";
 import OptionsFields from "../components/OptionsFields";
 
 const PAGE_SIZE = 50;
@@ -106,9 +106,11 @@ export default function HistoryPage() {
                 <p className="truncate text-xs text-muted">
                   {item.mode === "tv" && `${item.show} · S${String(item.season).padStart(2, "0")}E${String(item.episode).padStart(2, "0")}`}
                   {item.mode === "audio" && `${item.show} · Track ${item.episode}`}
+                  {item.mode === "podcast" && `${item.show} · Episode ${item.episode}`}
+                  {item.mode === "audiobook" && `${item.show} · Track ${item.episode}`}
                   {item.mode === "movie" && "Movie"}
                   {item.channel ? ` · ${item.channel}` : ""}
-                  {item.mode !== "audio" ? ` · ${QUALITIES.find((q) => q.id === item.options.quality)?.label}` : ""}
+                  {!AUDIO_MODES.includes(item.mode) ? ` · ${QUALITIES.find((q) => q.id === item.options.quality)?.label}` : ""}
                   {item.options.ad_removal !== "off" ? ` · Ads: ${AD_LEVELS.find((l) => l.id === item.options.ad_removal)?.label}` : ""}
                   {item.missing ? <span className="text-accent-strong"> · File missing</span> : null}
                 </p>
@@ -125,7 +127,7 @@ export default function HistoryPage() {
               {redoing === item.id && (
                 <div className="w-full space-y-3 border-t border-line pt-3">
                   <OptionsFields value={redoOptions} onChange={(changes) => setRedoOptions({ ...redoOptions, ...changes })}
-                    audioOnly={item.mode === "audio"} />
+                    audioOnly={AUDIO_MODES.includes(item.mode)} showChapters={item.mode === "podcast" || item.mode === "audiobook"} />
                   <div className="flex gap-2">
                     <button className="btn btn-primary" onClick={() => redownload(item)}>Replace the file</button>
                     <button className="btn" onClick={() => setRedoing(null)}>Cancel</button>

@@ -1,6 +1,6 @@
 import { ChevronUp, Folder, FolderPlus, X } from "lucide-react";
 import { ChangeEvent, ReactNode, useEffect, useState } from "react";
-import { api, PlexLibrary, Settings } from "../api";
+import { AbsLibrary, api, PlexLibrary, Settings } from "../api";
 import OptionsFields from "../components/OptionsFields";
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -84,7 +84,14 @@ const FOLDERS = [
   ["tv_dir", "TV shows library"],
   ["movie_dir", "Movies library"],
   ["music_dir", "Audio library"],
+  ["podcast_dir", "Podcasts root folder"],
+  ["audiobook_dir", "Audiobooks root folder"],
 ] as const;
+
+const FOLDER_LAYOUTS: Partial<Record<(typeof FOLDERS)[number][0], string>> = {
+  podcast_dir: "Each podcast gets its own folder here: Podcast Name/episodes.",
+  audiobook_dir: "Books are saved here as Author/Book Title/tracks.",
+};
 
 const PLEX_SIGN_IN_ATTEMPTS = 450;
 
@@ -94,6 +101,9 @@ export default function SettingsPage() {
   const [picking, setPicking] = useState<(typeof FOLDERS)[number][0] | null>(null);
   const [status, setStatus] = useState("");
   const [plexStatus, setPlexStatus] = useState("");
+  const [absLibraries, setAbsLibraries] = useState<AbsLibrary[]>([]);
+  const [absToken, setAbsToken] = useState("");
+  const [absStatus, setAbsStatus] = useState("");
   const [cookies, setCookies] = useState(false);
   const [cookieStatus, setCookieStatus] = useState("");
   const [system, setSystem] = useState<{ ytdlp: string; media_free_gb: number | null; media_total_gb: number | null } | null>(null);
@@ -123,6 +133,22 @@ export default function SettingsPage() {
     if (hasPlex) connectPlex(form!.plex_url, "");
   }, [hasPlex]);
 
+  const connectAbs = async (url: string, token: string) => {
+    setAbsStatus("Connecting…");
+    try {
+      const found = await api<AbsLibrary[]>("/audiobookshelf/libraries", "POST", { url, token });
+      setAbsLibraries(found);
+      setAbsStatus(`Connected. Found ${found.length} ${found.length === 1 ? "library" : "libraries"}.`);
+    } catch (err) {
+      setAbsStatus((err as Error).message);
+    }
+  };
+
+  const hasAbs = !!form?.abs_token_set && !!form.abs_url;
+  useEffect(() => {
+    if (hasAbs) connectAbs(form!.abs_url, "");
+  }, [hasAbs]);
+
   if (!form) return null;
 
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setForm({ ...form, [key]: value });
@@ -130,10 +156,11 @@ export default function SettingsPage() {
 
   const save = async () => {
     setStatus("Saving…");
-    const { plex_token_set: _unused, ...values } = form;
+    const { plex_token_set: _plex, abs_token_set: _abs, ...values } = form;
     try {
-      const { restarting, ...saved } = await api("/settings", "PUT", values);
+      const { restarting, ...saved } = await api("/settings", "PUT", absToken ? { ...values, abs_token: absToken } : values);
       setForm(saved);
+      setAbsToken("");
       setStatus(restarting ? "Saved. DTube is restarting to apply the new file owner." : "Saved.");
     } catch (err) {
       setStatus((err as Error).message);
@@ -213,6 +240,7 @@ export default function SettingsPage() {
   const showLibraries = libraries.filter((l) => l.type === "show");
   const movieLibraries = libraries.filter((l) => l.type === "movie");
   const musicLibraries = libraries.filter((l) => l.type === "artist");
+  const absLibraryLabel = (l: AbsLibrary) => `${l.name}${l.folders.length ? ` (${l.folders.join(", ")})` : ""}`;
 
   return (
     <div className="space-y-4 pb-20">
@@ -225,6 +253,7 @@ export default function SettingsPage() {
               <input className="field font-mono text-sm" value={form[key]} readOnly placeholder="Not set" onClick={() => setPicking(key)} />
               <button className="btn shrink-0" type="button" onClick={() => setPicking(key)}>Browse</button>
             </div>
+            {FOLDER_LAYOUTS[key] && <p className="mt-1 text-xs text-muted">{FOLDER_LAYOUTS[key]}</p>}
           </Field>
         ))}
         <div className="grid grid-cols-2 gap-3">
@@ -275,6 +304,52 @@ export default function SettingsPage() {
             <input className="field" placeholder="/data" value={form.plex_path_to} onChange={(e) => set("plex_path_to", e.target.value)} />
           </Field>
         </div>
+      </Section>
+
+      <Section title="Audiobookshelf (optional)"
+        hint="Lets Podcast mode add episodes to podcasts you already have, and scans your libraries after downloads.">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Server address">
+            <input className="field" placeholder="http://192.168.1.10:13378" value={form.abs_url} onChange={(e) => set("abs_url", e.target.value)} />
+          </Field>
+          <Field label="API key">
+            <input className="field" type="password" autoComplete="off" value={absToken}
+              placeholder={form.abs_token_set ? "Saved. Enter a new key to replace it." : "Paste an API key"}
+              onChange={(e) => setAbsToken(e.target.value)} />
+          </Field>
+        </div>
+        <p className="text-xs text-muted">
+          Create the key in Audiobookshelf under Settings, API Keys, for an admin user, because only admins can start a library scan.
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="btn" type="button" disabled={!form.abs_url || (!absToken && !form.abs_token_set)}
+            onClick={() => connectAbs(form.abs_url, absToken)}>Test connection</button>
+          <span className="text-sm text-muted">{absStatus}</span>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Podcast library">
+            <select className="field" value={form.abs_podcast_library} onChange={(e) => set("abs_podcast_library", e.target.value)}>
+              <option value="">Not set</option>
+              {absLibraries.filter((l) => l.media_type === "podcast").map((l) => <option key={l.id} value={l.id}>{absLibraryLabel(l)}</option>)}
+            </select>
+          </Field>
+          <Field label="Audiobook library">
+            <select className="field" value={form.abs_book_library} onChange={(e) => set("abs_book_library", e.target.value)}>
+              <option value="">Not set</option>
+              {absLibraries.filter((l) => l.media_type === "book").map((l) => <option key={l.id} value={l.id}>{absLibraryLabel(l)}</option>)}
+            </select>
+          </Field>
+          <Field label="DTube path prefix (optional)">
+            <input className="field" placeholder="/media/nas" value={form.abs_path_from} onChange={(e) => set("abs_path_from", e.target.value)} />
+          </Field>
+          <Field label="Same folder as Audiobookshelf sees it (optional)">
+            <input className="field" placeholder="/data" value={form.abs_path_to} onChange={(e) => set("abs_path_to", e.target.value)} />
+          </Field>
+        </div>
+        <p className="text-xs text-muted">
+          Set the podcasts and audiobooks library folders above to the same folders as these libraries, as DTube sees them.
+          New podcasts and books are made there, and Audiobookshelf picks them up on its next scan.
+        </p>
       </Section>
 
       <Section title="Download defaults" hint="These are selected for you on each new download, and you can change them there.">

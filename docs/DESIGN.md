@@ -15,11 +15,11 @@
 
 ## Workflow
 
-1. A URL is submitted with a mode. A playlist can be TV, Movie or Audio. A single video can be Movie or Audio.
+1. A URL is submitted with a mode. A playlist can be TV, Movie, Audio, Podcast or Audiobook. A single video can be any of these but TV.
 2. Each video not already in the history is queued. One video downloads at a time, which keeps episode numbers in playlist order.
 3. The video downloads to the temp folder.
 4. It is moved into the library folder with its NFO and artwork.
-5. The history is updated and Plex is asked to refresh.
+5. The history is updated, and Plex or Audiobookshelf is asked to refresh.
 
 ## TV mode
 
@@ -72,6 +72,42 @@ A title that would collide with another video's folder gets the video ID added.
 - Single videos go in an album called Singles, with Various Artists as the album artist.
 - Tags live in the file, so an album never hardlinks a track from another album.
 
+## Podcast mode
+
+```text
+<Podcast folder>/My Podcast/
+├── cover.jpg
+├── 2024-01-31 - Episode Title.m4a
+└── 2024-02-07 - Next Episode.m4a
+```
+
+- A podcast is keyed by its folder, not a playlist, so several playlists and single videos can feed one podcast. A playlist feeds one podcast at a time.
+- The podcast is a new folder in the podcasts folder, or an existing podcast. With Audiobookshelf connected, the list of existing podcasts comes from its podcast library, with paths translated by the path mapping. Without it, the list is the podcasts folder's subfolders.
+- Episode numbers are permanent, and start after the audio files already in the folder.
+- File names start with the upload date, so they sort by publish date. Two episodes with the same date and title get the video ID added.
+- Tags hold the title, podcast (album), author, episode number (track), full upload date, description as show notes, genre Podcast and the podcast media kind. Audiobookshelf reads its episode details from these.
+- The first episode's thumbnail becomes `cover.jpg`, unless the folder already has an image.
+- Forgetting a podcast playlist clears only that playlist's entries. The podcast record goes once nothing else uses it.
+
+## Audiobook mode
+
+```text
+<Audiobook folder>/Author Name/Book Title/
+├── cover.jpg
+├── desc.txt
+├── 01 - Part One.m4a
+└── 02 - Part Two.m4a
+```
+
+- A playlist is a book, and each video is a track. A single video is a one-track book.
+- The title and author default to the playlist title and channel, and can be changed when adding. `desc.txt` holds the playlist description.
+- Tags hold the track title, book (album), author, track number, year, genre Audiobook and the audiobook media kind.
+- Podcasts and audiobooks embed YouTube's chapters when the chapters option is on. Music albums leave them out.
+
+## Audiobookshelf
+
+Optional. DTube takes the server address and an API key, lists libraries, and stores a podcast library and an audiobook library. After downloads it asks those libraries to scan, which needs an admin key. A path mapping covers Audiobookshelf seeing different paths than DTube. Folders must still be inside `/media`, so a second drive is mounted under it, such as `/media/nas`.
+
 ## Download options
 
 Each download carries a set of options, stored as JSON on the playlist, the job and the history entry. Settings holds the defaults. A playlist's options apply to its later checks, and History can re-download a video with different ones.
@@ -85,7 +121,7 @@ Each download carries a set of options, stored as JSON on the playlist, the job 
 | Subtitle language | One language, saved as `<video>.<language>.srt` |
 | Chapters | Embedded, or not |
 
-Audio mode uses ad removal and audio language only. Files are hardlinked between shows only when all options match.
+Audio, podcast and audiobook modes use ad removal and audio language, and podcasts and audiobooks also use chapters. Files are hardlinked between shows only when all options match.
 
 ## New video checks
 
@@ -129,7 +165,7 @@ Separate libraries with the Plex NFO Series and Plex NFO Movie agents avoid fals
 
 ## Settings held in the UI
 
-Temp, TV, movie and audio folders, Plex connection and libraries, path mapping, file owner, cookies, default download options, disk space limit and yt-dlp updates.
+Temp, TV, movie, audio, podcast and audiobook folders, Plex and Audiobookshelf connections and libraries, path mappings, file owner, cookies, default download options, disk space limit and yt-dlp updates.
 
 ## Image
 

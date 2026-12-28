@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import db, library, plex, ytdlp
+from . import audiobookshelf, db, library, plex, ytdlp
 from . import options as opts
 
 log = logging.getLogger("dtube")
@@ -17,13 +17,16 @@ RETRY_DELAYS = [60, 600]
 ACTIVE = ("queued", "downloading", "processing")
 # YouTube can't notify DTube about new videos, so "immediate" is a short polling interval.
 CHECK_INTERVALS = {"immediate": 300, "hourly": 3600, "daily": 86400}
-DESTINATIONS = {"tv": "tv_dir", "movie": "movie_dir", "audio": "music_dir"}
+DESTINATIONS = {"tv": "tv_dir", "movie": "movie_dir", "audio": "music_dir",
+                "podcast": "podcast_dir", "audiobook": "audiobook_dir"}
 PLEX_SECTIONS = {"tv": "plex_tv_section", "movie": "plex_movie_section", "audio": "plex_music_section"}
+ABS_LIBRARIES = {"podcast": "abs_podcast_library", "audiobook": "abs_book_library"}
 
 state = {"paused": ""}
 _current_proc = None
 _cancel_requested = False
 _plex_pending = {}
+_abs_pending = {}
 
 
 def enqueue(conn, video_id, title, mode, show_id=0, source_id=None, force=False, options=None,
@@ -104,19 +107,31 @@ def _update(job_id: int, **fields):
         conn.execute(f"UPDATE jobs SET {columns} WHERE id = ?", (*fields.values(), job_id))
 
 
+def _destination(settings: dict, job) -> str:
+    """The folder a job files into. A podcast may live outside the podcasts folder in Settings."""
+    if job["mode"] in ABS_LIBRARIES and job["show_id"]:
+        with db.connect() as conn:
+            show = conn.execute("SELECT folder FROM shows WHERE id = ?", (job["show_id"],)).fetchone()
+        if show:
+            # The podcast or book folder itself is only made when its first file arrives.
+            folder = Path(show["folder"])
+            return str(folder.parent if job["mode"] == "podcast" else folder.parent.parent)
+    return settings[DESTINATIONS[job["mode"]]]
+
+
 def _pause_reason(settings: dict, job) -> str:
     if not job:
         return ""
-    destination = DESTINATIONS[job["mode"]]
-    if not settings["temp_dir"] or not settings[destination]:
+    destination = _destination(settings, job)
+    if not settings["temp_dir"] or not destination:
         return "Choose your folders in Settings to start downloading."
     minimum = float(settings["min_free_gb"]) * 1024**3
-    for key in ("temp_dir", destination):
+    for folder in (settings["temp_dir"], destination):
         try:
-            if shutil.disk_usage(settings[key]).free < minimum:
-                return f"Paused: less than {settings['min_free_gb']} GB free in {settings[key]}."
+            if shutil.disk_usage(folder).free < minimum:
+                return f"Paused: less than {settings['min_free_gb']} GB free in {folder}."
         except OSError:
-            return f"Folder not available: {settings[key]}"
+            return f"Folder not available: {folder}"
     return ""
 
 
@@ -145,6 +160,23 @@ def _load_video(video_id: str):
     return dict(row) if row else None
 
 
+def _queue_refresh(placement: dict, settings: dict):
+    library_id = settings[ABS_LIBRARIES[placement["mode"]]] if placement["mode"] in ABS_LIBRARIES else ""
+    if library_id and audiobookshelf.configured(settings):
+        _abs_pending[library_id] = True
+    if placement["mode"] in PLEX_SECTIONS:
+        _queue_plex(placement, settings)
+
+
+def _flush_abs(settings: dict):
+    for library_id in list(_abs_pending):
+        try:
+            audiobookshelf.scan(settings, library_id)
+        except Exception as exc:
+            log.warning("Audiobookshelf scan failed: %s", exc)
+        _abs_pending.pop(library_id, None)
+
+
 def _queue_plex(placement: dict, settings: dict):
     section = settings[PLEX_SECTIONS[placement["mode"]]]
     if section and settings["plex_url"] and settings["plex_token"]:
@@ -166,7 +198,7 @@ def _file_from_existing(job, settings) -> dict:
     if job["force"]:
         return {}
     options = opts.parse(job["options"])
-    audio = job["mode"] == "audio"
+    audio = job["mode"] in library.AUDIO_MODES
     existing = library.find_existing_file(job["video_id"], job["show_id"], audio, options)
     video = _load_video(job["video_id"])
     if not existing or not video:
@@ -199,8 +231,11 @@ def _download(job, settings) -> dict:
         _update(job["id"], progress=round(percent, 1), speed=speed, eta=eta)
 
     options = opts.parse(job["options"])
+    audio = job["mode"] in library.AUDIO_MODES
+    # Chapters help in long podcast episodes and audiobooks. Music albums leave them out.
+    fetch_options = {**options, "chapters": options["chapters"] and job["mode"] in ABS_LIBRARIES} if audio else options
     try:
-        result = ytdlp.download(job["video_id"], folder, options, job["mode"] == "audio", progress, started)
+        result = ytdlp.download(job["video_id"], folder, fetch_options, audio, progress, started)
         _update(job["id"], status="processing", progress=100, speed=None, eta=None)
         video = _save_video(result["info"])
         placement = library.allocate(
@@ -229,7 +264,7 @@ def _run(job):
         with db.connect() as conn:
             conn.execute("DELETE FROM unavailable WHERE video_id = ?", (job["video_id"],))
             conn.execute("DELETE FROM removed WHERE video_id = ? AND show_id = ?", (job["video_id"], job["show_id"]))
-        _queue_plex(placement, settings)
+        _queue_refresh(placement, settings)
     except Exception as exc:
         if _cancel_requested:
             _update(job["id"], status="cancelled", speed=None, eta=None)
@@ -267,6 +302,7 @@ def _worker_loop():
                 _run(job)
             else:
                 _flush_plex(settings)
+                _flush_abs(settings)
                 time.sleep(2)
         except Exception:
             log.exception("Worker error")

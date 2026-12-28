@@ -84,7 +84,9 @@ export const EPISODE_ORDERS: { id: EpisodeOrder; label: string }[] = [
 
 export const EPISODE_ORDER_HINT = "Use reverse for playlists that list the newest video first. Numbers already given don't change.";
 
-export type Mode = "tv" | "movie" | "audio";
+export type Mode = "tv" | "movie" | "audio" | "podcast" | "audiobook";
+
+export const AUDIO_MODES: Mode[] = ["audio", "podcast", "audiobook"];
 
 export type CheckFrequency = "off" | "immediate" | "hourly" | "daily";
 
@@ -128,6 +130,7 @@ export type Source = {
   options: DownloadOptions;
   last_checked: number | null;
   done: number;
+  target: string | null;
 };
 
 export type HistoryItem = {
@@ -150,6 +153,8 @@ export type Settings = {
   tv_dir: string;
   movie_dir: string;
   music_dir: string;
+  podcast_dir: string;
+  audiobook_dir: string;
   plex_url: string;
   plex_token_set: boolean;
   plex_tv_section: string;
@@ -157,6 +162,12 @@ export type Settings = {
   plex_music_section: string;
   plex_path_from: string;
   plex_path_to: string;
+  abs_url: string;
+  abs_token_set: boolean;
+  abs_podcast_library: string;
+  abs_book_library: string;
+  abs_path_from: string;
+  abs_path_to: string;
   file_uid: number;
   file_gid: number;
   min_free_gb: number;
@@ -165,9 +176,15 @@ export type Settings = {
 };
 
 export type Stats = {
-  playlists: { total: number; tv: number; movie: number; audio: number; auto_checked: number };
-  videos: { total: number; unique: number; tv: number; movie: number; audio: number; ads_removed: number; channels: number };
-  storage: { total_bytes: number; tv_bytes: number; movie_bytes: number; audio_bytes: number; missing: number };
+  playlists: { total: number; tv: number; movie: number; audio: number; podcast: number; audiobook: number; auto_checked: number };
+  videos: {
+    total: number; unique: number; tv: number; movie: number; audio: number; podcast: number; audiobook: number;
+    ads_removed: number; channels: number;
+  };
+  storage: {
+    total_bytes: number; tv_bytes: number; movie_bytes: number; audio_bytes: number; podcast_bytes: number;
+    audiobook_bytes: number; missing: number;
+  };
   disk: { free_bytes: number | null; total_bytes: number | null };
   runtime: { seconds: number; known: number; videos: number };
   queue: { queued: number; active: number; failed: number };
@@ -177,3 +194,7 @@ export type Stats = {
 };
 
 export type PlexLibrary ={ id: string; title: string; type: string; agent: string };
+
+export type AbsLibrary = { id: string; name: string; media_type: "book" | "podcast"; folders: string[] };
+
+export type Podcast = { title: string; author: string; folder: string; available: boolean };

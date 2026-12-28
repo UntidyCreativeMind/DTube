@@ -24,6 +24,12 @@ def track_base(track: int, title: str) -> str:
     return f"{track:02d} - {clean(title)}"
 
 
+def podcast_episode_base(upload_date: str, title: str) -> str:
+    """Date first, so episodes sort by when they were published."""
+    date = iso_date(upload_date)
+    return f"{date} - {clean(title)}" if date else clean(title)
+
+
 def season_folder(season: int) -> str:
     return f"Season {season:02d}"
 

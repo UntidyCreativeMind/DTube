@@ -13,13 +13,14 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import auth, db, library, plex, stats, worker, ytdlp
+from . import audiobookshelf, auth, db, library, naming, plex, stats, worker, ytdlp
 from . import options as opts
 from .db import MEDIA_ROOT
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-FOLDER_KEYS = ("temp_dir", "tv_dir", "movie_dir", "music_dir")
-MODES = ("tv", "movie", "audio")
+FOLDER_KEYS = ("temp_dir", "tv_dir", "movie_dir", "music_dir", "podcast_dir", "audiobook_dir")
+MODES = ("tv", "movie", "audio", "podcast", "audiobook")
+SECRET_KEYS = ("plex_token", "abs_token")
 EPISODE_ORDERS = ("playlist", "reverse")
 EDITABLE = set(db.DEFAULTS) - {"plex_client_id"}
 NUMBER_KEYS = {"file_uid": 0, "file_gid": 0, "min_free_gb": 0}
@@ -61,6 +62,11 @@ class AddRequest(UrlRequest):
     check_frequency: str = "off"
     episode_order: str = "playlist"
     options: dict = {}
+    # Podcast mode: an existing podcast's folder, or empty for a new podcast named `title`.
+    podcast_folder: str = ""
+    # Podcast and audiobook names. Empty means the YouTube title and channel.
+    title: str = Field("", max_length=200)
+    author: str = Field("", max_length=200)
 
 
 class SourceUpdate(BaseModel):
@@ -74,6 +80,11 @@ class RedownloadRequest(BaseModel):
 
 
 class PlexRequest(BaseModel):
+    url: str = ""
+    token: str = ""
+
+
+class AudiobookshelfRequest(BaseModel):
     url: str = ""
     token: str = ""
 
@@ -194,11 +205,47 @@ def preview(body: UrlRequest):
     return {**info, "downloaded": downloaded}
 
 
+def _podcast_folder(body: AddRequest, settings: dict, info: dict) -> Path:
+    """The podcast to file into: one picked from the list, or a new folder in the podcasts folder."""
+    if body.podcast_folder:
+        folder = _inside_media(body.podcast_folder)
+        if not folder.is_dir() and str(folder) not in _dtube_podcast_folders():
+            raise HTTPException(400, f"DTube can't see {folder}. Check the Audiobookshelf path mapping in Settings.")
+        return folder
+    if not settings["podcast_dir"]:
+        raise HTTPException(400, "Choose a podcasts folder in Settings first")
+    name = body.title.strip() or (info["title"] if info["type"] == "playlist" else info["channel"] or info["title"])
+    return Path(settings["podcast_dir"]) / naming.show_folder(name)
+
+
+def _dtube_podcast_folders() -> set:
+    """Podcasts DTube has made. A new one's folder only appears with its first episode."""
+    with db.connect() as conn:
+        rows = conn.execute("SELECT folder FROM shows WHERE playlist_id LIKE ?", (library.PODCAST_KEY + "%",))
+        return {row["folder"] for row in rows}
+
+
+def _podcast_show(conn, body: AddRequest, settings: dict, info: dict):
+    folder = _podcast_folder(body, settings, info)
+    title = body.title.strip() or folder.name
+    return library.get_or_create_podcast(conn, folder, title, body.author.strip() or info["channel"])
+
+
+def _audiobook_show(conn, body: AddRequest, settings: dict, info: dict, source_id: str):
+    if not settings["audiobook_dir"]:
+        raise HTTPException(400, "Choose an audiobooks folder in Settings first")
+    return library.get_or_create_audiobook(
+        conn, Path(settings["audiobook_dir"]), source_id, body.title.strip() or info["title"],
+        body.author.strip() or info["channel"], info.get("description", ""),
+    )
+
+
 @api.post("/sources")
 def add_source(body: AddRequest):
     if body.mode not in MODES:
-        raise HTTPException(400, "Mode must be tv, movie or audio")
-    options = _checked_options(body.options, db.get_settings()["default_options"])
+        raise HTTPException(400, "Mode must be tv, movie, audio, podcast or audiobook")
+    settings = db.get_settings()
+    options = _checked_options(body.options, settings["default_options"])
     frequency = _checked_frequency(body.check_frequency)
     order = _checked_order(body.episode_order)
     url = _checked_url(body.url)
@@ -210,6 +257,12 @@ def add_source(body: AddRequest):
             if body.mode == "audio":
                 mode = "audio"
                 show_id = library.get_or_create_album(conn, "singles", "Singles")["id"]
+            elif body.mode == "podcast":
+                mode = "podcast"
+                show_id = _podcast_show(conn, body, settings, info)["id"]
+            elif body.mode == "audiobook":
+                mode = "audiobook"
+                show_id = _audiobook_show(conn, body, settings, info, f"video:{info['video_id']}")["id"]
             added = worker.enqueue(conn, info["video_id"], info["title"], mode, show_id, options=options)
         return {"type": "video", "added": int(added)}
 
@@ -221,6 +274,19 @@ def add_source(body: AddRequest):
         elif body.mode == "audio":
             album = library.get_or_create_album(conn, info["playlist_id"], info["title"], info["channel"])
             show_id = album["id"]
+        elif body.mode == "podcast":
+            show_id = _podcast_show(conn, body, settings, info)["id"]
+            existing = conn.execute(
+                "SELECT s.show_id, p.title FROM sources s LEFT JOIN shows p ON p.id = s.show_id "
+                "WHERE s.playlist_id = ? AND s.mode = 'podcast'", (info["playlist_id"],),
+            ).fetchone()
+            if existing and existing["show_id"] != show_id:
+                raise HTTPException(
+                    409, f"This playlist already feeds the podcast {existing['title']}. "
+                    "Stop tracking it in Playlists first to move it.",
+                )
+        elif body.mode == "audiobook":
+            show_id = _audiobook_show(conn, body, settings, info, info["playlist_id"])["id"]
         conn.execute(
             "INSERT INTO sources (url, playlist_id, title, mode, show_id, check_frequency, episode_order, options) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (playlist_id, mode) "
@@ -240,8 +306,9 @@ def add_source(body: AddRequest):
 def list_sources():
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT s.*, (SELECT COUNT(*) FROM jobs j WHERE j.source_id = s.id AND j.status = 'done') AS done "
-            "FROM sources s ORDER BY s.title"
+            "SELECT s.*, (SELECT COUNT(*) FROM jobs j WHERE j.source_id = s.id AND j.status = 'done') AS done, "
+            "CASE WHEN s.mode IN ('podcast', 'audiobook') THEN p.title END AS target "
+            "FROM sources s LEFT JOIN shows p ON p.id = s.show_id ORDER BY s.title"
         ).fetchall()
     return [{**dict(r), "options": opts.parse(r["options"])} for r in rows]
 
@@ -412,7 +479,8 @@ def redownload(placement_id: int, body: RedownloadRequest | None = None):
 
 def _public_settings() -> dict:
     settings = db.get_settings()
-    settings["plex_token_set"] = bool(settings.pop("plex_token"))
+    for key in SECRET_KEYS:
+        settings[f"{key}_set"] = bool(settings.pop(key))
     settings.pop("plex_client_id")
     return settings
 
@@ -452,8 +520,9 @@ def put_settings(values: dict):
             if not folder.is_dir() or not os.access(folder, os.W_OK):
                 raise HTTPException(400, f"DTube can't write to {folder}. Check the file owner in Settings.")
             values[key] = str(folder)
-    if not values.get("plex_token", True):
-        values.pop("plex_token")
+    for key in SECRET_KEYS:
+        if not values.get(key, True):
+            values.pop(key)
     current = db.get_settings()
     db.set_settings(values)
     restart = any(int(values.get(k, current[k])) != int(current[k]) for k in ("file_uid", "file_gid"))
@@ -538,6 +607,66 @@ def plex_libraries(body: PlexRequest):
         return plex.list_libraries(url, token)
     except Exception as exc:
         raise HTTPException(502, f"Couldn't reach Plex: {type(exc).__name__}")
+
+
+@api.post("/audiobookshelf/libraries")
+def audiobookshelf_libraries(body: AudiobookshelfRequest):
+    settings = db.get_settings()
+    url = body.url or settings["abs_url"]
+    token = body.token or settings["abs_token"]
+    if not url or not token:
+        raise HTTPException(400, "Enter the Audiobookshelf address and API key")
+    try:
+        return audiobookshelf.list_libraries(url, token)
+    except Exception as exc:
+        raise HTTPException(502, f"Couldn't reach Audiobookshelf: {_describe(exc)}")
+
+
+def _describe(exc: Exception) -> str:
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status in (401, 403):
+        return "the API key was refused"
+    return f"HTTP {status}" if status else type(exc).__name__
+
+
+def _usable_folder(path: str) -> bool:
+    try:
+        return _inside_media(path).is_dir()
+    except HTTPException:
+        return False
+
+
+@api.get("/podcasts")
+def list_podcasts():
+    """Podcasts to file into: Audiobookshelf's if it's connected, otherwise the podcasts folder's.
+
+    Podcasts DTube made are included too, in case Audiobookshelf hasn't scanned them yet.
+    """
+    settings = db.get_settings()
+    found = {}
+    if audiobookshelf.configured(settings) and settings["abs_podcast_library"]:
+        try:
+            podcasts = audiobookshelf.list_podcasts(
+                settings["abs_url"], settings["abs_token"], settings["abs_podcast_library"]
+            )
+        except Exception as exc:
+            raise HTTPException(502, f"Couldn't reach Audiobookshelf: {_describe(exc)}")
+        for podcast in podcasts:
+            folder = audiobookshelf.to_dtube_path(podcast["path"], settings)
+            found[folder] = {"title": podcast["title"], "author": podcast["author"], "folder": folder}
+    elif settings["podcast_dir"] and os.path.isdir(settings["podcast_dir"]):
+        for entry in os.scandir(settings["podcast_dir"]):
+            if entry.is_dir() and not entry.name.startswith("."):
+                found[entry.path] = {"title": entry.name, "author": "", "folder": entry.path}
+    with db.connect() as conn:
+        shows = conn.execute(
+            "SELECT title, folder, artist FROM shows WHERE playlist_id LIKE ?", (library.PODCAST_KEY + "%",)
+        ).fetchall()
+    for show in shows:
+        found.setdefault(show["folder"], {"title": show["title"], "author": show["artist"], "folder": show["folder"]})
+    ours = {show["folder"] for show in shows}
+    podcasts = [{**p, "available": p["folder"] in ours or _usable_folder(p["folder"])} for p in found.values()]
+    return sorted(podcasts, key=lambda p: p["title"].lower())
 
 
 def _looks_like_cookies(content: str) -> bool:

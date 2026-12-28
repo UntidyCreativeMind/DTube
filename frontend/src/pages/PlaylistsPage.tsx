@@ -1,12 +1,14 @@
-import { ChevronDown, Clapperboard, Music, RefreshCw, Trash2, Tv } from "lucide-react";
+import { BookAudio, ChevronDown, Clapperboard, Music, Podcast, RefreshCw, Trash2, Tv } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, CHECK_FREQUENCIES, CheckFrequency, DownloadOptions, EPISODE_ORDER_HINT, EPISODE_ORDERS, EpisodeOrder, Source } from "../api";
+import { api, AUDIO_MODES, CHECK_FREQUENCIES, CheckFrequency, DownloadOptions, EPISODE_ORDER_HINT, EPISODE_ORDERS, EpisodeOrder, Source } from "../api";
 import OptionsFields from "../components/OptionsFields";
 
 const MODE_DETAILS = {
   tv: { icon: Tv, label: "TV show" },
   movie: { icon: Clapperboard, label: "Movies" },
   audio: { icon: Music, label: "Audio only" },
+  podcast: { icon: Podcast, label: "Podcast" },
+  audiobook: { icon: BookAudio, label: "Audiobook" },
 };
 
 export default function PlaylistsPage() {
@@ -67,6 +69,7 @@ export default function PlaylistsPage() {
                     <p className="truncate text-sm font-medium">{source.title}</p>
                     <p className="text-xs text-muted">
                       {label}
+                      {source.target && source.target !== source.title ? `: ${source.target}` : ""}
                       {source.last_checked ? ` · Checked ${new Date(source.last_checked * 1000).toLocaleString()}` : ""}
                     </p>
                   </div>
@@ -113,7 +116,7 @@ export default function PlaylistsPage() {
                       </label>
                       {source.mode !== "movie" && (
                         <label className="block space-y-1 text-sm">
-                          <span className="text-muted">{source.mode === "tv" ? "Episode order" : "Track order"}</span>
+                          <span className="text-muted">{source.mode === "tv" || source.mode === "podcast" ? "Episode order" : "Track order"}</span>
                           <select className="field" value={source.episode_order}
                             onChange={(e) => update(source, { episode_order: e.target.value as EpisodeOrder })}>
                             {EPISODE_ORDERS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
@@ -123,7 +126,7 @@ export default function PlaylistsPage() {
                       )}
                     </div>
                     <OptionsFields value={source.options} onChange={(options) => update(source, { options })}
-                      audioOnly={source.mode === "audio"} />
+                      audioOnly={AUDIO_MODES.includes(source.mode)} showChapters={source.mode !== "audio"} />
                   </div>
                 )}
               </li>

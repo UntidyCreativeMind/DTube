@@ -32,6 +32,8 @@ def _storage(placements) -> dict:
         "tv_bytes": sizes["tv"],
         "movie_bytes": sizes["movie"],
         "audio_bytes": sizes["audio"],
+        "podcast_bytes": sizes["podcast"],
+        "audiobook_bytes": sizes["audiobook"],
         "missing": missing,
     }
 
@@ -68,6 +70,8 @@ def collect() -> dict:
             "tv": source_modes["tv"],
             "movie": source_modes["movie"],
             "audio": source_modes["audio"],
+            "podcast": source_modes["podcast"],
+            "audiobook": source_modes["audiobook"],
             "auto_checked": sum(row["check_frequency"] != "off" for row in sources),
         },
         "videos": {
@@ -76,6 +80,8 @@ def collect() -> dict:
             "tv": modes["tv"],
             "movie": modes["movie"],
             "audio": modes["audio"],
+            "podcast": modes["podcast"],
+            "audiobook": modes["audiobook"],
             "ads_removed": sum(opts.parse(row["options"])["ad_removal"] != "off" for row in placements),
             "channels": len(channels),
         },
