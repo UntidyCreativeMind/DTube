@@ -82,7 +82,7 @@ A title that would collide with another video's folder gets the video ID added.
 ```
 
 - A podcast is keyed by its folder, not a playlist, so several playlists and single videos can feed one podcast. A playlist feeds one podcast at a time.
-- The podcast is a new folder in the podcasts folder, or an existing podcast. With Audiobookshelf connected, the list of existing podcasts comes from its podcast library, with paths translated by the path mapping. Without it, the list is the podcasts folder's subfolders.
+- The podcast is a new folder in the podcasts folder, or an existing podcast. With Audiobookshelf connected, the list of existing podcasts comes from its podcast library, with paths translated by the path mapping. If the translated path isn't a folder DTube can reach, it looks for a folder with the same name in the podcasts folder. Without it, the list is the podcasts folder's subfolders.
 - Episode numbers are permanent, and start after the audio files already in the folder.
 - File names start with the upload date, so they sort by publish date. Two episodes with the same date and title get the video ID added.
 - Tags hold the title, podcast (album), author, episode number (track), full upload date, description as show notes, genre Podcast and the podcast media kind. Audiobookshelf reads its episode details from these.

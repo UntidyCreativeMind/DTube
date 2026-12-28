@@ -257,7 +257,7 @@ export default function DownloadsPage() {
                     {podcastError && <span className="block text-xs text-accent-strong">{podcastError}</span>}
                     {podcasts?.some((p) => !p.available) && (
                       <span className="block text-xs text-muted">
-                        Greyed out podcasts are in folders DTube can't reach. Mount them under /media and set the path mapping in Settings.
+                        Greyed out podcasts are in folders DTube can't reach. Keep them in the Podcasts root folder, or set the path mapping in Settings.
                       </span>
                     )}
                   </label>

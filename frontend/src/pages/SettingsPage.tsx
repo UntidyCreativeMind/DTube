@@ -347,8 +347,9 @@ export default function SettingsPage() {
           </Field>
         </div>
         <p className="text-xs text-muted">
-          Set the podcasts and audiobooks library folders above to the same folders as these libraries, as DTube sees them.
-          New podcasts and books are made there, and Audiobookshelf picks them up on its next scan.
+          Set the Podcasts and Audiobooks root folders above to the same folders as these libraries, as DTube sees them.
+          New podcasts and books are made there, and Audiobookshelf picks them up on its next scan. DTube finds your
+          existing podcasts by folder name, so the path mapping is only needed if they aren't directly inside the Podcasts root folder.
         </p>
       </Section>
 

@@ -124,6 +124,8 @@ Podcast and audiobook modes work without Audiobookshelf. Connecting it lets you 
 
 Audiobookshelf usually runs in its own container and sees folders under different paths. DTube finds your existing podcasts by folder name in the **Podcasts root folder**, so the path mapping is usually not needed. Fill it in, for example `/media/nas/Podcasts` in DTube and `/podcasts` in Audiobookshelf, only if your podcast folders aren't directly inside the Podcasts root folder. A podcast DTube still can't reach is greyed out in the list, with the path it tried.
 
+![Audiobookshelf settings](docs/screenshots/audiobookshelf.png)
+
 ## Using DTube
 
 ### Add a playlist or video
