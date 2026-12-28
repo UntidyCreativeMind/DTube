@@ -122,7 +122,7 @@ Podcast and audiobook modes work without Audiobookshelf. Connecting it lets you 
 3. Click **Test connection**, pick your podcast and audiobook libraries, and click **Save settings**.
 4. Set **Podcasts root folder** and **Audiobooks root folder** in **Folders** to the same folders as those libraries.
 
-Audiobookshelf usually runs in its own container and sees folders under different paths. Fill in the path mapping, for example `/media/nas/Podcasts` in DTube and `/podcasts` in Audiobookshelf, so DTube can find your existing podcasts. Podcasts that DTube still can't reach are greyed out in the list.
+Audiobookshelf usually runs in its own container and sees folders under different paths. DTube finds your existing podcasts by folder name in the **Podcasts root folder**, so the path mapping is usually not needed. Fill it in, for example `/media/nas/Podcasts` in DTube and `/podcasts` in Audiobookshelf, only if your podcast folders aren't directly inside the Podcasts root folder. A podcast DTube still can't reach is greyed out in the list, with the path it tried.
 
 ## Using DTube
 
@@ -138,7 +138,7 @@ On **Downloads**, paste a URL and click **Look up**. Choose your options, then c
 | **Podcast** | New podcast, or one you have | Podcast mode only. Several playlists and single videos can feed one podcast |
 | **Book title, Author** | Anything | Audiobook mode only. Left empty, they're the playlist title and channel |
 | **Check for new videos** | Off, Immediate, Hourly, Daily | Immediate means every 5 minutes, because YouTube can't notify DTube. Use it sparingly, or YouTube may limit requests |
-| **Episode order** | Playlist order, Reverse playlist order | Use reverse for playlists that list the newest video first. Set this before downloading, because numbers are permanent |
+| **Episode order** | Playlist order, Reverse playlist order | Playlist order makes the top video episode 1. Use reverse for playlists that list the newest video first, so the oldest is episode 1. Set this before downloading, because numbers are permanent |
 | **Quality** | Max available, 1080p, 720p, 480p, 360p | 1080p and below prefer H.264 MP4 for direct play. Max saves larger MKV files that some Plex clients transcode |
 | **Audio language** | Original, or one of 12 languages | Falls back to the original if the language isn't offered |
 | **Ad removal** | Off, Conservative, Aggressive | See below |
@@ -247,7 +247,7 @@ DTube works without cookies. Uploading a `cookies.txt` in Settings can help with
 | `refers to undefined volume` when deploying | The path in compose is missing its leading `/` |
 | `DTube can't write to...` in Settings | Set **File owner** to a user that owns the folder |
 | Downloads won't start | Check the folders are set, and that free space is above **Keep free** |
-| A podcast is greyed out in Podcast mode | DTube can't reach its folder. Mount the drive under `/media` and set the Audiobookshelf path mapping |
+| A podcast is greyed out in Podcast mode | DTube can't reach the path shown beside it. Mount the drive under `/media`, set the Podcasts root folder to the folder holding your podcasts, or fill in the Audiobookshelf path mapping |
 | Audiobookshelf doesn't show new downloads | Check the API key belongs to an admin, or scan the library in Audiobookshelf |
 | Plex shows unrelated titles or artwork | Make sure the library uses an NFO agent, not the default agent |
 | Seasons show as "Season 01" | Turn on **Use Season Titles**, then refresh the show's metadata |
