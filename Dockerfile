@@ -3,7 +3,7 @@ WORKDIR /frontend
 COPY frontend/ .
 RUN npm ci --no-audit --no-fund && npm run build
 
-FROM denoland/deno:bin-2.5.6 AS deno
+FROM denoland/deno:bin-2.9.10 AS deno
 
 FROM python:3.13-slim-bookworm
 RUN apt-get update \
