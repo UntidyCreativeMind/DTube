@@ -271,6 +271,8 @@ pip install -r backend/requirements.txt pytest
 PYTHONPATH=backend pytest backend/tests
 ```
 
-Every push to `main` runs the tests, builds the image, checks that it starts, and publishes it only if those steps pass.
+Every push to `main` runs the tests, builds the image, checks that it starts, and publishes it only if those steps pass. Pull requests get the same checks, without publishing.
+
+Dependabot checks weekly for new versions of the Python, npm, Docker and GitHub Actions dependencies, and opens a pull request for each update or group of related ones. Merging one publishes a new image. yt-dlp isn't included, because DTube updates it itself.
 
 DTube isn't affiliated with YouTube, Plex or Audiobookshelf. You're responsible for how you use it.

@@ -173,7 +173,7 @@ Temp, TV, movie, audio, podcast and audiobook folders, Plex and Audiobookshelf c
 
 ## Image
 
-GitHub Actions runs the tests, builds the image, starts it and checks it responds, then publishes it to `ghcr.io/untidycreativemind/dtube`. The image is published only if those steps pass.
+GitHub Actions runs the tests, builds the image, starts it and checks it responds, then publishes it to `ghcr.io/untidycreativemind/dtube`. The image is published only if those steps pass. Pull requests run the same checks without publishing, so Dependabot's weekly updates are tested before they're merged.
 
 ## Defaults
 
