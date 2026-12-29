@@ -60,7 +60,8 @@ class UrlRequest(BaseModel):
 class AddRequest(UrlRequest):
     mode: str = "tv"
     check_frequency: str = "off"
-    episode_order: str = "playlist"
+    # Left out, a playlist that's already tracked keeps its order.
+    episode_order: str | None = None
     options: dict = {}
     # Podcast mode: an existing podcast's folder, or empty for a new podcast named `title`.
     podcast_folder: str = ""
@@ -202,7 +203,10 @@ def preview(body: UrlRequest):
             1 for video_id in ids
             if conn.execute("SELECT 1 FROM placements WHERE video_id = ?", (video_id,)).fetchone()
         )
-    return {**info, "downloaded": downloaded}
+        orders = conn.execute(
+            "SELECT mode, episode_order FROM sources WHERE playlist_id = ?", (info.get("playlist_id"),)
+        ).fetchall()
+    return {**info, "downloaded": downloaded, "tracked_orders": {r["mode"]: r["episode_order"] for r in orders}}
 
 
 def _podcast_folder(body: AddRequest, settings: dict, info: dict) -> Path:
@@ -247,7 +251,7 @@ def add_source(body: AddRequest):
     settings = db.get_settings()
     options = _checked_options(body.options, settings["default_options"])
     frequency = _checked_frequency(body.check_frequency)
-    order = _checked_order(body.episode_order)
+    order = _checked_order(body.episode_order or "playlist")
     url = _checked_url(body.url)
     info = _probe(url)
 
@@ -292,8 +296,10 @@ def add_source(body: AddRequest):
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (playlist_id, mode) "
             "DO UPDATE SET url = excluded.url, title = excluded.title, options = excluded.options, "
             "check_frequency = CASE excluded.check_frequency WHEN 'off' THEN check_frequency "
-            "ELSE excluded.check_frequency END",
-            (url, info["playlist_id"], info["title"], body.mode, show_id, frequency, order, opts.dump(options)),
+            "ELSE excluded.check_frequency END, "
+            "episode_order = CASE WHEN ? THEN excluded.episode_order ELSE episode_order END",
+            (url, info["playlist_id"], info["title"], body.mode, show_id, frequency, order, opts.dump(options),
+             bool(body.episode_order)),
         )
         source = conn.execute(
             "SELECT * FROM sources WHERE playlist_id = ? AND mode = ?", (info["playlist_id"], body.mode)
@@ -351,11 +357,7 @@ def delete_source(source_id: int, forget: bool = False):
     with db.transaction() as conn:
         source = conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
         if source and forget:
-            running = conn.execute(
-                "SELECT 1 FROM jobs WHERE source_id = ? AND status IN ('downloading', 'processing')",
-                (source_id,),
-            ).fetchone()
-            if running:
+            if library.is_source_downloading(conn, source):
                 raise HTTPException(409, "A video from this playlist is downloading. Cancel it first.")
             forgotten = library.forget_source(conn, source)
         conn.execute("DELETE FROM jobs WHERE source_id = ? AND status = 'queued'", (source_id,))
@@ -729,15 +731,23 @@ async def live_queue(socket: WebSocket):
         return
     await socket.accept()
     last = None
+    # Nothing is expected from the page, but listening is how a closed one is noticed.
+    listener = asyncio.create_task(socket.receive())
     try:
         while True:
             payload = json.dumps(await asyncio.to_thread(queue_snapshot))
             if payload != last:
                 await socket.send_text(payload)
                 last = payload
-            await asyncio.sleep(1)
+            done, _ = await asyncio.wait({listener}, timeout=1)
+            if done:
+                if listener.result()["type"] == "websocket.disconnect":
+                    return
+                listener = asyncio.create_task(socket.receive())
     except Exception:
         pass
+    finally:
+        listener.cancel()
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

@@ -141,11 +141,10 @@ function TopChannels({ channels }: { channels: Stats["top_channels"] }) {
   );
 }
 
-function DiskMeter({ stats }: { stats: Stats }) {
-  const { free_bytes: free, total_bytes: total } = stats.disk;
-  if (free === null || total === null || total === 0) return null;
+function DiskMeter({ disk, showPath }: { disk: Stats["disks"][number]; showPath: boolean }) {
+  const { path, free_bytes: free, total_bytes: total } = disk;
   const used = total - free;
-  const dtube = Math.min(stats.storage.total_bytes, used);
+  const dtube = Math.min(disk.dtube_bytes, used);
   const other = used - dtube;
   const segments = [
     { label: "DTube", bytes: dtube, className: "bg-chart" },
@@ -153,7 +152,8 @@ function DiskMeter({ stats }: { stats: Stats }) {
   ];
 
   return (
-    <Panel title="Disk space">
+    <div>
+      {showPath && <p className="mb-1 truncate font-mono text-xs text-muted">{path}</p>}
       <p className="text-sm"><span className="font-semibold">{formatBytes(free)}</span> <span className="text-muted">free of {formatBytes(total)}</span></p>
       <div className="mt-3 flex h-3 gap-0.5 overflow-hidden rounded bg-raised" role="img"
         aria-label={`DTube uses ${formatBytes(dtube)}, other files use ${formatBytes(other)}, and ${formatBytes(free)} is free.`}>
@@ -168,6 +168,18 @@ function DiskMeter({ stats }: { stats: Stats }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function DiskSpace({ disks }: { disks: Stats["disks"] }) {
+  const known = disks.filter((disk) => disk.total_bytes > 0);
+  if (!known.length) return null;
+  return (
+    <Panel title="Disk space">
+      <div className="space-y-5">
+        {known.map((disk) => <DiskMeter key={disk.path} disk={disk} showPath={known.length > 1} />)}
+      </div>
     </Panel>
   );
 }
@@ -267,7 +279,7 @@ export default function HomePage({ onNavigate }: { onNavigate: (tab: string) => 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <ActivityChart days={days} />
         <TopChannels channels={stats.top_channels} />
-        <DiskMeter stats={stats} />
+        <DiskSpace disks={stats.disks} />
         {stats.recent.length > 0 && <RecentDownloads recent={stats.recent} />}
       </div>
     </div>

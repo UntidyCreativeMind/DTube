@@ -118,6 +118,8 @@ export type Preview = {
   thumbnail: string;
   count: number;
   downloaded: number;
+  // The episode order of each mode this playlist is already tracked in.
+  tracked_orders: Partial<Record<Mode, EpisodeOrder>>;
 };
 
 export type Source = {
@@ -185,7 +187,7 @@ export type Stats = {
     total_bytes: number; tv_bytes: number; movie_bytes: number; audio_bytes: number; podcast_bytes: number;
     audiobook_bytes: number; missing: number;
   };
-  disk: { free_bytes: number | null; total_bytes: number | null };
+  disks: { path: string; free_bytes: number; total_bytes: number; dtube_bytes: number }[];
   runtime: { seconds: number; known: number; videos: number };
   queue: { queued: number; active: number; failed: number };
   top_channels: { channel: string; count: number }[];

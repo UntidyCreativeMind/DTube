@@ -1,12 +1,13 @@
 import json
 import os
 import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from dtube import auth, db, main, options, worker, ytdlp
+from dtube import auth, db, main, options, stats, worker, ytdlp
 
 PLAYLIST = {
     "type": "playlist", "playlist_id": "PL1", "title": "My Playlist", "channel": "C",
@@ -169,6 +170,20 @@ def test_episode_order_can_be_changed_for_later_videos(admin, monkeypatch):
     admin.patch(f"/api/sources/{source_id}", json={"episode_order": "reverse"})
     assert admin.get("/api/sources").json()[0]["episode_order"] == "reverse"
     assert admin.patch(f"/api/sources/{source_id}", json={"episode_order": "x"}).status_code == 400
+
+
+def test_adding_a_tracked_playlist_again_can_change_its_order(admin, monkeypatch):
+    probe_as(monkeypatch, PLAYLIST)
+    body = {"url": PLAYLIST_URL, "mode": "tv"}
+    order = lambda: admin.get("/api/sources").json()[0]["episode_order"]
+    admin.post("/api/sources", json=body)
+    admin.post("/api/sources", json={**body, "episode_order": "reverse"})
+    assert order() == "reverse"
+    admin.post("/api/sources", json=body)
+    assert order() == "reverse"
+    assert admin.post("/api/preview", json={"url": PLAYLIST_URL}).json()["tracked_orders"] == {"tv": "reverse"}
+    admin.post("/api/sources", json={**body, "episode_order": "playlist"})
+    assert order() == "playlist"
 
 
 def test_playlist_in_movie_mode_goes_to_movie_library(admin, monkeypatch):
@@ -558,8 +573,57 @@ def test_unavailable_video_fails_without_retry(admin, monkeypatch):
     assert job_rows()[0]["status"] == "failed"
 
     with db.transaction() as conn:
-        assert worker.enqueue(conn, "a", "A", "movie") is False
-        assert worker.enqueue(conn, "a", "A", "movie", force=True) is True
+        assert worker.enqueue(conn, "a", "A", "movie", scheduled=True) is False
+        assert worker.enqueue(conn, "a", "A", "movie") is True
+    assert [r["status"] for r in job_rows()] == ["queued"]
+
+
+RATE_LIMIT = ("ERROR: [youtube] a: Video unavailable. This content isn't available, try again later. The current "
+              "session has been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep`\n")
+
+
+def test_a_rate_limit_is_not_mistaken_for_a_removed_video(admin, monkeypatch):
+    use_media_folders()
+    monkeypatch.setattr(ytdlp.subprocess, "Popen", lambda *a, **k: FakeProcess([RATE_LIMIT], 1))
+    with db.transaction() as conn:
+        worker.enqueue(conn, "a", "A", "movie")
+    worker._run(worker._next_job())
+    job = job_rows()[0]
+    assert job["status"] == "queued"
+    assert job["run_after"] > time.time() + 3000
+    assert "cookies in Settings" in job["error"]
+    with db.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM unavailable").fetchone()
+
+
+def test_a_live_stream_fails_once_and_can_be_checked_again(admin, monkeypatch):
+    use_media_folders()
+    lines = ["[download] A does not pass filter (!is_live & !is_upcoming), skipping ..\n"]
+    monkeypatch.setattr(ytdlp.subprocess, "Popen", lambda *a, **k: FakeProcess(lines))
+    with db.transaction() as conn:
+        worker.enqueue(conn, "a", "A", "movie")
+    worker._run(worker._next_job())
+    assert job_rows()[0]["status"] == "failed"
+    assert "live stream" in job_rows()[0]["error"]
+    with db.transaction() as conn:
+        assert worker.enqueue(conn, "a", "A", "movie", scheduled=True) is True
+    assert len(job_rows()) == 1
+
+
+def test_probe_leaves_out_live_streams(monkeypatch):
+    class Result:
+        returncode = 0
+        stderr = ""
+
+    monkeypatch.setattr(ytdlp.subprocess, "run", lambda *a, **k: Result)
+    Result.stdout = json.dumps({"_type": "playlist", "id": "PL1", "entries": [
+        {"id": "a", "title": "A"}, {"id": "b", "title": "B", "live_status": "is_live"},
+        {"id": "c", "title": "C", "live_status": "is_upcoming"}, {"id": "d", "title": "D", "live_status": "was_live"},
+    ]})
+    assert [e["video_id"] for e in ytdlp.probe(PLAYLIST_URL)["entries"]] == ["a", "d"]
+    Result.stdout = json.dumps({"id": "b", "title": "B", "live_status": "is_live"})
+    with pytest.raises(ytdlp.YtdlpError, match="live stream"):
+        ytdlp.probe("https://youtu.be/b")
 
 
 def test_error_text_drops_yt_dlp_help():
@@ -595,6 +659,20 @@ def test_live_queue_needs_session_and_same_origin(admin):
     with pytest.raises(Exception):
         with admin.websocket_connect("/api/ws", headers=good) as socket:
             socket.receive_json()
+
+
+def test_live_queue_stops_when_the_page_closes(admin, monkeypatch):
+    calls = []
+    snapshot = main.queue_snapshot
+    monkeypatch.setattr(main, "queue_snapshot", lambda: calls.append(1) or snapshot())
+    with TestClient(main.app) as live:
+        live.cookies = admin.cookies
+        with live.websocket_connect("/api/ws", headers={"origin": "http://testserver"}) as socket:
+            socket.receive_json()
+        time.sleep(0.3)
+        settled = len(calls)
+        time.sleep(1.5)
+        assert len(calls) == settled
 
 
 def test_scan_marks_missing_files(admin):
@@ -785,6 +863,18 @@ def test_cannot_forget_while_a_video_is_downloading(admin, monkeypatch):
     assert len(job_rows()) == 2
 
 
+@pytest.mark.parametrize("mode", ["tv", "movie", "audio", "podcast"])
+def test_cannot_forget_while_history_is_redownloading(admin, monkeypatch, mode):
+    use_media_folders()
+    source_id = download_playlist(admin, monkeypatch, mode)
+    item = admin.get("/api/history").json()["items"][0]
+    admin.post(f"/api/history/{item['id']}/redownload")
+    with db.connect() as conn:
+        conn.execute("UPDATE jobs SET status = 'downloading' WHERE status = 'queued'")
+    assert admin.delete(f"/api/sources/{source_id}", params={"forget": True}).status_code == 409
+    assert len(admin.get("/api/sources").json()) == 1
+
+
 def test_older_history_learns_its_playlist():
     with db.connect() as conn:
         conn.execute("ALTER TABLE placements RENAME TO placements_new")
@@ -875,6 +965,16 @@ def test_stats_count_a_hardlinked_file_once(admin, tmp_path):
     assert body["videos"]["total"] == 2
     assert body["videos"]["unique"] == 1
     assert body["runtime"]["seconds"] == 100
+
+
+def test_stats_show_each_drive_separately(admin, tmp_path, monkeypatch):
+    media = db.MEDIA_ROOT
+    nas = media / "nas" / "Podcasts"
+    nas.mkdir(parents=True, exist_ok=True)
+    db.set_settings({"podcast_dir": str(nas)})
+    monkeypatch.setattr(stats, "_device", lambda path: 2 if "nas" in Path(path).parts else 1)
+    disks = stats._disks(Counter({1: 100, 2: 30}))
+    assert [(d["path"], d["dtube_bytes"]) for d in disks] == [(str(media), 100), (str(media / "nas"), 30)]
 
 
 def test_download_saves_the_video_length(admin, monkeypatch):

@@ -18,7 +18,7 @@ Paste a playlist or video URL, pick how you want it, and DTube files it into Ple
 - **Audio language:** keep the original, or prefer a language on videos with dubbed tracks.
 - **Chapters:** YouTube's chapters are embedded in the video file.
 - **Plex:** sign in once, and libraries refresh after downloads finish.
-- **Homepage:** library size, runtime, activity, top channels and disk space.
+- **Homepage:** library size, runtime, activity, top channels and space on each drive.
 - **Single login:** one admin account. Cookies are optional.
 
 ## Install
@@ -130,7 +130,7 @@ Audiobookshelf usually runs in its own container and sees folders under differen
 
 ### Add a playlist or video
 
-On **Downloads**, paste a URL and click **Look up**. Choose your options, then click **Download**. Settings holds the defaults.
+On **Downloads**, paste a URL and click **Look up**. Choose your options, then click **Download**. Settings holds the defaults. If you add a playlist you're already tracking, it starts with that playlist's episode order, and changing it applies to later videos.
 
 ![Adding a playlist](docs/screenshots/add-playlist.png)
 
@@ -202,7 +202,9 @@ Segments come from the community-run SponsorBlock database, so very new videos m
 
 ### Manage playlists
 
-**Playlists** lists everything you're tracking. **Options** changes a playlist's settings for new downloads, and **Check now** looks for new videos straight away.
+**Playlists** lists everything you're tracking. **Options** changes a playlist's settings for new downloads, and **Check now** looks for new videos straight away. It also tries videos again that scheduled checks skip, such as ones you cancelled or that were unavailable.
+
+Live streams and premieres are left out until they've finished, and a later check picks them up.
 
 ![Playlists page](docs/screenshots/playlists.png)
 
@@ -254,7 +256,10 @@ DTube works without cookies. Uploading a `cookies.txt` in Settings can help with
 | Plex shows unrelated titles or artwork | Make sure the library uses an NFO agent, not the default agent |
 | Seasons show as "Season 01" | Turn on **Use Season Titles**, then refresh the show's metadata |
 | Subtitles missing, with a note in the queue | YouTube limited the request. Re-download from History later |
-| `YouTube is limiting requests` | Wait a while, check less often, or add cookies |
+| `YouTube is limiting requests` | DTube tries the video again after an hour, up to twice. If it still fails, use **Check now** later, check less often, or add cookies |
+| `This is a live stream that hasn't finished` | Add it again once it has ended. Tracked playlists pick it up on a later check |
+| Videos were skipped as `Video unavailable` | Use **Check now** on the playlist to try them again |
+| Can't use **Forget everything** | One of the playlist's videos is downloading, or being re-downloaded from History. Wait, or cancel it |
 | Anything else | The queue shows each video's error, and `docker logs dtube` has the details |
 
 ## Development

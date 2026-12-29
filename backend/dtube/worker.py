@@ -14,6 +14,8 @@ from . import options as opts
 
 log = logging.getLogger("dtube")
 RETRY_DELAYS = [60, 600]
+# YouTube's rate limits last up to an hour.
+RATE_LIMIT_DELAY = 3600
 ACTIVE = ("queued", "downloading", "processing")
 # YouTube can't notify DTube about new videos, so "immediate" is a short polling interval.
 CHECK_INTERVALS = {"immediate": 300, "hourly": 3600, "daily": 86400}
@@ -34,13 +36,12 @@ def enqueue(conn, video_id, title, mode, show_id=0, source_id=None, force=False,
     if not force:
         if library.get_placement(conn, video_id, show_id):
             return False
-        if conn.execute("SELECT 1 FROM unavailable WHERE video_id = ?", (video_id,)).fetchone():
-            return False
     if scheduled:
         turned_down = conn.execute(
             "SELECT 1 FROM jobs WHERE video_id = ? AND show_id = ? AND status = 'cancelled' "
-            "UNION SELECT 1 FROM removed WHERE video_id = ? AND show_id = ?",
-            (video_id, show_id, video_id, show_id),
+            "UNION SELECT 1 FROM removed WHERE video_id = ? AND show_id = ? "
+            "UNION SELECT 1 FROM unavailable WHERE video_id = ?",
+            (video_id, show_id, video_id, show_id, video_id),
         ).fetchone()
         if turned_down:
             return False
@@ -51,6 +52,8 @@ def enqueue(conn, video_id, title, mode, show_id=0, source_id=None, force=False,
     if active:
         return False
     now = time.time()
+    # The new attempt replaces earlier failures, so frequent checks don't fill the queue with them.
+    conn.execute("DELETE FROM jobs WHERE video_id = ? AND show_id = ? AND status = 'failed'", (video_id, show_id))
     conn.execute(
         "INSERT INTO jobs (video_id, title, mode, show_id, source_id, force, options, created_at, updated_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -62,7 +65,7 @@ def enqueue(conn, video_id, title, mode, show_id=0, source_id=None, force=False,
 def refresh_source(source_id: int, scheduled: bool = False) -> int:
     """Queue any videos in a playlist that haven't been downloaded.
 
-    A scheduled check leaves cancelled and removed videos alone. Checking by hand brings them back.
+    A scheduled check leaves cancelled, removed and unavailable videos alone. Checking by hand brings them back.
     """
     with db.connect() as conn:
         source = conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
@@ -275,11 +278,12 @@ def _run(job):
         if permanent:
             with db.connect() as conn:
                 conn.execute("INSERT OR IGNORE INTO unavailable VALUES (?)", (job["video_id"],))
-        if permanent or attempts >= len(RETRY_DELAYS):
+        if permanent or getattr(exc, "live", False) or attempts >= len(RETRY_DELAYS):
             _update(job["id"], status="failed", error=str(exc), speed=None, eta=None)
         else:
+            delay = RATE_LIMIT_DELAY if getattr(exc, "rate_limited", False) else RETRY_DELAYS[attempts]
             _update(job["id"], status="queued", error=str(exc), progress=0, speed=None, eta=None,
-                    run_after=time.time() + RETRY_DELAYS[attempts])
+                    run_after=time.time() + delay)
 
 
 def _next_job():

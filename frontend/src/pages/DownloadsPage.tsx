@@ -104,7 +104,7 @@ export default function DownloadsPage() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [mode, setMode] = useState<Mode>("tv");
   const [checkFrequency, setCheckFrequency] = useState<CheckFrequency>("off");
-  const [episodeOrder, setEpisodeOrder] = useState<EpisodeOrder>("playlist");
+  const [episodeOrder, setEpisodeOrder] = useState<EpisodeOrder | null>(null);
   const [defaults, setDefaults] = useState<DownloadOptions>(DEFAULT_OPTIONS);
   const [options, setOptions] = useState<DownloadOptions>(DEFAULT_OPTIONS);
   const [podcasts, setPodcasts] = useState<Podcast[] | null>(null);
@@ -128,6 +128,7 @@ export default function DownloadsPage() {
     setError("");
     setMessage("");
     setPreview(null);
+    setEpisodeOrder(null);
     try {
       setPreview(await api<Preview>("/preview", "POST", { url }));
     } catch (err) {
@@ -152,13 +153,13 @@ export default function DownloadsPage() {
       : effectiveMode === "audiobook" ? { title: name, author } : {};
     try {
       const result = await api("/sources", "POST", {
-        url, mode: effectiveMode, check_frequency: checkFrequency, episode_order: episodeOrder, options, ...naming,
+        url, mode: effectiveMode, check_frequency: checkFrequency, episode_order: shownOrder, options, ...naming,
       });
       setMessage(result.added ? `Queued ${result.added} ${result.added === 1 ? "video" : "videos"}.` : "Nothing new to download.");
       setUrl("");
       setPreview(null);
       setCheckFrequency("off");
-      setEpisodeOrder("playlist");
+      setEpisodeOrder(null);
       setOptions(defaults);
       setName("");
       setAuthor("");
@@ -173,6 +174,8 @@ export default function DownloadsPage() {
 
   const isPlaylist = preview?.type === "playlist";
   const effectiveMode: Mode = !isPlaylist && mode === "tv" ? "movie" : mode;
+  // Until one is picked, a playlist that's already tracked shows the order it has.
+  const shownOrder: EpisodeOrder = episodeOrder ?? preview?.tracked_orders[effectiveMode] ?? "playlist";
   const modeChoices = ([
     ["tv", "TV show"], ["movie", "Movies"], ["audio", "Audio only"], ["podcast", "Podcast"], ["audiobook", "Audiobook"],
   ] as const).filter(([id]) => isPlaylist || id !== "tv");
@@ -232,7 +235,7 @@ export default function DownloadsPage() {
                   {effectiveMode !== "movie" && (
                     <label className="block space-y-1 text-sm">
                       <span className="text-muted">{effectiveMode === "tv" || effectiveMode === "podcast" ? "Episode order" : "Track order"}</span>
-                      <select className="field" value={episodeOrder}
+                      <select className="field" value={shownOrder}
                         onChange={(e) => setEpisodeOrder(e.target.value as EpisodeOrder)}>
                         {EPISODE_ORDERS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                       </select>

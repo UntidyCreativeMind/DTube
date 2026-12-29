@@ -54,9 +54,9 @@
 ├── Video Title.mp4
 ├── Video Title.jpg
 └── movie.nfo
+```
 
 A title that would collide with another video's folder gets the video ID added.
-```
 
 ## Audio mode
 
@@ -125,12 +125,16 @@ Audio, podcast and audiobook modes use ad removal and audio language, and podcas
 
 ## New video checks
 
-Each playlist has its own check frequency: off, immediate, hourly or daily. YouTube has no notification for playlist changes, so immediate means checking every 5 minutes. A failed check waits for its next turn. Scheduled checks skip videos you cancelled, while Check now brings them back.
+Each playlist has its own check frequency: off, immediate, hourly or daily. YouTube has no notification for playlist changes, so immediate means checking every 5 minutes. A failed check waits for its next turn. Scheduled checks skip videos you cancelled and videos YouTube says are gone, while Check now tries them again.
+
+Live streams and premieres are left out of playlist checks, because one would hold up the queue until it ended. yt-dlp is also told to skip them, in case a listing doesn't mark one. A later check picks up the recording.
+
+YouTube words its rate limit as "Video unavailable". DTube tells the two apart, and retries a rate-limited video after an hour instead of treating it as gone.
 
 Stopping tracking removes a playlist's waiting downloads and never touches files on disk. It offers two choices:
 
 - **Keep history:** numbering and history stay, so adding the playlist again doesn't re-download anything.
-- **Forget everything:** the playlist's history, numbering and show or album records are cleared, so adding it again downloads everything from the start. Files stay on disk for the person to delete. This is refused while one of its videos is downloading.
+- **Forget everything:** the playlist's history, numbering and show or album records are cleared, so adding it again downloads everything from the start. Files stay on disk for the person to delete. This is refused while one of its videos is downloading, including a re-download from History.
 
 History entries record their playlist. Movie downloads from before that was added can only be matched through a finished job in the queue, so ones already cleared from the queue stay in History.
 
@@ -149,7 +153,7 @@ YouTube's own ad breaks are never in a download. Each download picks a level for
 
 ## Home
 
-The homepage shows library statistics, refreshed every 30 seconds. Total size counts a hardlinked file once. Runtime uses each video's YouTube length, so it doesn't reflect ad cuts, and only covers videos downloaded since length was recorded.
+The homepage shows library statistics, refreshed every 30 seconds. Total size counts a hardlinked file once. Disk space is shown for each drive that holds a library folder, with DTube's share of it. Runtime uses each video's YouTube length, so it doesn't reflect ad cuts, and only covers videos downloaded since length was recorded.
 
 ## Download history
 

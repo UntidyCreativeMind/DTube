@@ -18,6 +18,10 @@ UNAVAILABLE = re.compile(
     r"not available in your country|sign in to confirm your age",
     re.IGNORECASE,
 )
+# YouTube words a rate limit as "Video unavailable", so it's told apart from a video that's really gone.
+RATE_LIMITED = re.compile(r"rate-limited|HTTP Error 429|not a bot", re.IGNORECASE)
+LIVE_STATUSES = ("is_live", "is_upcoming")
+STILL_LIVE = "This is a live stream that hasn't finished. Add it again once it has ended."
 HIDDEN_TITLES = {"[Private video]", "[Deleted video]"}
 MEDIA_EXTS = {".mp4", ".mkv", ".webm", ".m4a"}
 SUBTITLES_FAILED = "Saved without subtitles, because YouTube wouldn't provide them. Re-download from History to try again."
@@ -29,9 +33,11 @@ AD_CATEGORIES = {
 
 
 class YtdlpError(Exception):
-    def __init__(self, message: str, permanent: bool = False):
+    def __init__(self, message: str, permanent: bool = False, rate_limited: bool = False, live: bool = False):
         super().__init__(message)
         self.permanent = permanent
+        self.rate_limited = rate_limited
+        self.live = live
 
 
 def check_url(url: str) -> str:
@@ -71,8 +77,8 @@ def _error_text(output: str) -> str:
     if "Unable to communicate with SponsorBlock" in text:
         return "Couldn't reach SponsorBlock, so ads couldn't be removed. The video wasn't filed."
     text = re.sub(r"^ERROR:\s*(\[\w+\] [\w-]+: )?", "", text)
-    text = re.split(r" If the owner| Use --cookies| See  ?https?://", text)[0].strip()
-    if "not a bot" in text or "HTTP Error 429" in text:
+    text = re.split(r" If the owner| Use --cookies| It is recommended| See  ?https?://", text)[0].strip()
+    if RATE_LIMITED.search(text):
         text += " (YouTube is limiting requests. Wait a while, or add cookies in Settings.)"
     return text
 
@@ -88,6 +94,8 @@ def probe(url: str) -> dict:
         raise YtdlpError(_error_text(result.stderr))
     info = json.loads(result.stdout)
     if info.get("_type") != "playlist":
+        if info.get("live_status") in LIVE_STATUSES:
+            raise YtdlpError(STILL_LIVE, live=True)
         return {"type": "video", "video_id": info["id"], "title": info.get("title") or info["id"],
                 "channel": info.get("channel") or info.get("uploader") or "",
                 "thumbnail": info.get("thumbnail") or "", "count": 1, "entries": []}
@@ -96,6 +104,9 @@ def probe(url: str) -> dict:
     for entry in info.get("entries") or []:
         if not entry or entry.get("_type") == "playlist":
             raise YtdlpError("That page has several playlists. Paste one playlist URL.", permanent=True)
+        # A live stream would hold up the queue until it ends, so a later check picks it up instead.
+        if entry.get("live_status") in LIVE_STATUSES:
+            continue
         if entry.get("id") and entry.get("title") not in HIDDEN_TITLES:
             entries.append({"video_id": entry["id"], "title": entry.get("title") or entry["id"]})
     thumbs = info.get("thumbnails") or []
@@ -143,6 +154,7 @@ def download(video_id: str, folder: Path, options: dict, audio_only: bool, on_pr
     args = [arg for arg in _base_args() if arg != "--no-warnings"] + [
         "--no-playlist", "--progress", "--newline", "--no-part", "--no-mtime",
         "--sleep-interval", "2", "--max-sleep-interval", "5",
+        "--match-filters", "!is_live & !is_upcoming",
         "--write-info-json", "--write-thumbnail", "--convert-thumbnails", "jpg",
         "--progress-template", template, "-o", str(folder / "video.%(ext)s"),
     ]
@@ -172,7 +184,7 @@ def download(video_id: str, folder: Path, options: dict, audio_only: bool, on_pr
     )
     on_start(proc)
     tail = []
-    subtitles_failed = False
+    subtitles_failed = still_live = False
     for line in proc.stdout:
         line = line.rstrip()
         match = PROGRESS.match(line)
@@ -181,9 +193,14 @@ def download(video_id: str, folder: Path, options: dict, audio_only: bool, on_pr
         else:
             tail = (tail + [line])[-40:]
             subtitles_failed = subtitles_failed or "Unable to download video subtitles" in line
+            still_live = still_live or "does not pass filter" in line
     if proc.wait() != 0:
         output = "\n".join(tail)
-        raise YtdlpError(_error_text(output), permanent=bool(UNAVAILABLE.search(output)))
+        rate_limited = bool(RATE_LIMITED.search(output))
+        raise YtdlpError(_error_text(output), permanent=bool(UNAVAILABLE.search(output)) and not rate_limited,
+                         rate_limited=rate_limited)
+    if still_live:
+        raise YtdlpError(STILL_LIVE, live=True)
 
     info_file = folder / "video.info.json"
     videos = [p for p in folder.glob("video.*") if p.suffix in MEDIA_EXTS]

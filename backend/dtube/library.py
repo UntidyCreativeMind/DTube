@@ -202,6 +202,18 @@ def is_downloading(conn, placement) -> bool:
     ).fetchone() is not None
 
 
+def is_source_downloading(conn, source) -> bool:
+    """Whether a playlist has a download running. Re-downloads from History aren't tied to a playlist's
+    jobs, so they're matched by its history, or by its show or album."""
+    return conn.execute(
+        "SELECT 1 FROM jobs j WHERE j.status IN ('downloading', 'processing') AND (j.source_id = :id "
+        "OR (:mode != 'podcast' AND :show_id != 0 AND j.show_id = :show_id) "
+        "OR EXISTS (SELECT 1 FROM placements p WHERE p.source_id = :id "
+        "AND p.video_id = j.video_id AND p.show_id = j.show_id))",
+        {"id": source["id"], "mode": source["mode"], "show_id": source["show_id"]},
+    ).fetchone() is not None
+
+
 def remove_placement(conn, placement):
     """Take a video out of the history. Its episode number stays used, so nothing shifts."""
     video_id, show_id = placement["video_id"], placement["show_id"]

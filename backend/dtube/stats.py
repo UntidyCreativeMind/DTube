@@ -3,18 +3,20 @@ import os
 import shutil
 import time
 from collections import Counter
+from pathlib import Path
 
 from . import options as opts
-from .db import MEDIA_ROOT, connect
+from .db import MEDIA_ROOT, connect, get_settings
 
 ACTIVITY_DAYS = 30
 TOP_CHANNELS = 5
 RECENT_DOWNLOADS = 6
+FOLDER_KEYS = ("tv_dir", "movie_dir", "music_dir", "podcast_dir", "audiobook_dir", "temp_dir")
 
 
-def _storage(placements) -> dict:
-    """Size on disk per kind. A hardlinked file takes its space once, so it's counted once."""
-    sizes = Counter()
+def _storage(placements) -> tuple:
+    """Size on disk per kind, and per drive. A hardlinked file takes its space once, so it's counted once."""
+    sizes, drives = Counter(), Counter()
     seen = set()
     missing = 0
     for row in placements:
@@ -27,6 +29,7 @@ def _storage(placements) -> dict:
         if identity not in seen:
             seen.add(identity)
             sizes[row["mode"]] += stat.st_size
+            drives[stat.st_dev] += stat.st_size
     return {
         "total_bytes": sum(sizes.values()),
         "tv_bytes": sizes["tv"],
@@ -35,15 +38,37 @@ def _storage(placements) -> dict:
         "podcast_bytes": sizes["podcast"],
         "audiobook_bytes": sizes["audiobook"],
         "missing": missing,
-    }
+    }, drives
 
 
-def _disk() -> dict:
-    try:
-        usage = shutil.disk_usage(MEDIA_ROOT)
-    except OSError:
-        return {"free_bytes": None, "total_bytes": None}
-    return {"free_bytes": usage.free, "total_bytes": usage.total}
+def _device(path) -> int:
+    return os.stat(path).st_dev
+
+
+def _mount_point(folder: Path) -> Path:
+    """The top folder of the drive that `folder` is on, no higher than the media folder."""
+    device = _device(folder)
+    while folder != MEDIA_ROOT and folder.parent != folder and _device(folder.parent) == device:
+        folder = folder.parent
+    return folder
+
+
+def _disks(drives: Counter) -> list:
+    """Space on the media drive, and on any other drive that holds a library folder."""
+    settings = get_settings()
+    disks = {}
+    for folder in (MEDIA_ROOT, *(settings[key] for key in FOLDER_KEYS if settings[key])):
+        try:
+            device = _device(folder)
+            if device in disks:
+                continue
+            usage = shutil.disk_usage(folder)
+            path = _mount_point(Path(folder))
+        except OSError:
+            continue
+        disks[device] = {"path": str(path), "free_bytes": usage.free, "total_bytes": usage.total,
+                         "dtube_bytes": drives[device]}
+    return list(disks.values())
 
 
 def collect() -> dict:
@@ -63,6 +88,7 @@ def collect() -> dict:
     durations = [row["duration"] for row in unique.values() if row["duration"]]
     channels = Counter(row["channel"] for row in unique.values() if row["channel"])
     cutoff = now - ACTIVITY_DAYS * 86400
+    storage, drives = _storage(placements)
 
     return {
         "playlists": {
@@ -85,8 +111,8 @@ def collect() -> dict:
             "ads_removed": sum(opts.parse(row["options"])["ad_removal"] != "off" for row in placements),
             "channels": len(channels),
         },
-        "storage": _storage(placements),
-        "disk": _disk(),
+        "storage": storage,
+        "disks": _disks(drives),
         "runtime": {"seconds": sum(durations), "known": len(durations), "videos": len(unique)},
         "queue": {
             "queued": statuses["queued"],
