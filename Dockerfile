@@ -1,7 +1,7 @@
 FROM node:26-slim AS frontend
 WORKDIR /frontend
 COPY frontend/ .
-RUN npm ci --no-audit --no-fund && npm run build
+RUN npm ci --no-audit --no-fund && npm run typecheck && npm run build
 
 FROM denoland/deno:bin-2.9.10 AS deno
 

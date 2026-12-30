@@ -271,7 +271,7 @@ pip install -r backend/requirements.txt pytest
 PYTHONPATH=backend pytest backend/tests
 ```
 
-Every push to `main` runs the tests, builds the image, checks that it starts, and publishes it only if those steps pass. Pull requests get the same checks, without publishing.
+Every push to `main` runs the tests on Python 3.15, type-checks the frontend, builds the image, checks that it starts, and publishes it only if those steps pass. Pull requests get the same checks, without publishing.
 
 Dependabot checks weekly for new versions of the Python, npm, Docker and GitHub Actions dependencies, and opens a pull request for each update or group of related ones. Merging one publishes a new image. yt-dlp isn't included, because DTube updates it itself.
 
