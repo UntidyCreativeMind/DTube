@@ -5,7 +5,7 @@ RUN npm ci --no-audit --no-fund && npm run build
 
 FROM denoland/deno:bin-2.5.6 AS deno
 
-FROM python:3.13-slim-bookworm
+FROM python:3.15-slim-bookworm
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
